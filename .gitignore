@@ -218,3 +218,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Node / Vite ---
+node_modules/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# --- Imaging data (large, licensed separately; see docs/DATA.md) ---
+*.nii
+*.nii.gz
+*.dcm
