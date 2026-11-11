@@ -101,3 +101,25 @@ export function findScalpSurface(vol: Volume, x: number, y: number, threshold: n
   }
   return null;
 }
+
+/**
+ * Inward-pointing normal of the scalp surface at (x, y), estimated by
+ * ray-casting a small cross of neighbouring surface points and fitting a plane.
+ * This is what "perpendicular to the skull" means at the bedside.
+ * Returns null near the edge of the head where the vertical ray-cast is unreliable.
+ */
+export function scalpNormalInward(vol: Volume, x: number, y: number, threshold: number, spanMm = 6): Vec3 | null {
+  const px = findScalpSurface(vol, x + spanMm, y, threshold);
+  const nx = findScalpSurface(vol, x - spanMm, y, threshold);
+  const py = findScalpSurface(vol, x, y + spanMm, threshold);
+  const ny = findScalpSurface(vol, x, y - spanMm, threshold);
+  if (!px || !nx || !py || !ny) return null;
+  const tx: Vec3 = [px[0] - nx[0], px[1] - nx[1], px[2] - nx[2]];
+  const ty: Vec3 = [py[0] - ny[0], py[1] - ny[1], py[2] - ny[2]];
+  // cross(tx, ty) points outward (+z at the vertex); flip it to point into the head.
+  const c: Vec3 = [tx[1] * ty[2] - tx[2] * ty[1], tx[2] * ty[0] - tx[0] * ty[2], tx[0] * ty[1] - tx[1] * ty[0]];
+  const len = Math.hypot(c[0], c[1], c[2]);
+  if (len === 0) return null;
+  const n: Vec3 = [-c[0] / len, -c[1] / len, -c[2] / len];
+  return n[2] < -0.2 ? n : null;
+}

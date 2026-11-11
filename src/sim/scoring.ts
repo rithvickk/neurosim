@@ -1,20 +1,23 @@
 import {
-  type Vec3, angleBetweenDeg, clamp, closestPointOnSegment, distance, dot, normalize, sub,
+  type Vec3, add, angleBetweenDeg, clamp, closestPointOnSegment, distance, dot, normalize, scale, sub,
 } from '../core/math';
 import { type Volume, sampleNearest } from '../core/volume';
-import type { CaseManifest, Side } from './caseTypes';
+import type { LabelScheme, Side } from './caseTypes';
 import { catheterTip } from './trajectory';
 
 /** Where the catheter tip ended up. */
-export type TipRegion = 'ipsilateral-ventricle' | 'third-ventricle' | 'contralateral-ventricle' | 'parenchyma' | 'outside-brain';
+export type TipRegion =
+  | 'ipsilateral-ventricle' | 'third-ventricle' | 'contralateral-ventricle'
+  | 'parenchyma' | 'eloquent' | 'non-target-csf' | 'outside-brain';
 
 /**
  * Kakarla grade (Kakarla et al., Neurosurgery 2008), adapted:
  *   1 = optimal: tip in ipsilateral frontal horn / foramen of Monro / 3rd ventricle
  *   2 = functional but suboptimal: contralateral ventricle or non-eloquent parenchyma
  *   3 = suboptimal: eloquent tissue or non-target space
- * NOTE: eloquent cortex is not modelled yet; parenchyma is graded 2 and
- * outside-brain is graded 3. Add an eloquence atlas to refine (see docs).
+ * Eloquent = deep nuclei / brainstem from the segmentation. Eloquent CORTEX
+ * (motor strip, language areas) is not modelled yet: it needs a cortical
+ * parcellation (SynthSeg --parc) and is a planned refinement.
  */
 export type KakarlaGrade = 1 | 2 | 3;
 
@@ -56,6 +59,12 @@ export interface AttemptResult {
   /** Signed errors of the tip relative to the target (positive = too lateral / anterior / deep). */
   errors: { lateralMm: number; anteriorMm: number; depthMm: number };
   region: TipRegion;
+  /** Name of the structure the tip is in (from the segmentation), if known. */
+  tipStructure?: string;
+  /** Structures crossed along the shaft, entry → tip, consecutive duplicates removed. */
+  traversed: string[];
+  /** Eloquent structures crossed by the shaft (not counting the tip). */
+  eloquentCrossed: string[];
   grade: KakarlaGrade;
   hit: boolean;
   crossesMidline: boolean;
@@ -63,22 +72,57 @@ export interface AttemptResult {
   feedback: string[];
 }
 
-export type TipClassifier = (p: Vec3) => TipRegion;
+export interface TipClassifier {
+  region: (p: Vec3) => TipRegion;
+  /** Segmentation label at p (0 = background). */
+  label: (p: Vec3) => number;
+  name: (label: number) => string | undefined;
+  isEloquent: (label: number) => boolean;
+}
 
-export function makeTipClassifier(mask: Volume, manifest: CaseManifest, image: Volume, brainThreshold?: number): TipClassifier {
-  const labels = manifest.ventricleLabels!;
-  const ipsi = new Set(manifest.side === 'right' ? labels.right : labels.left);
-  const contra = new Set(manifest.side === 'right' ? labels.left : labels.right);
-  const other = new Set(labels.other);
-  const thr = brainThreshold ?? image.displayRange.min + 0.15 * (image.displayRange.max - image.displayRange.min);
-  return (p) => {
-    const l = sampleNearest(mask, p);
-    if (ipsi.has(l)) return 'ipsilateral-ventricle';
-    if (other.has(l)) return 'third-ventricle';
-    if (contra.has(l)) return 'contralateral-ventricle';
-    // Crude brain test on intensity; replace with a brain mask for real cases.
-    return sampleNearest(image, p) > thr ? 'parenchyma' : 'outside-brain';
+/**
+ * Build a classifier from any label source: a segmentation volume
+ * (volumeLabeler) or closed anatomical meshes (anatomy/meshClassifier).
+ */
+export function makeTipClassifier(labelAt: (p: Vec3) => number, src: { side: Side; labels: LabelScheme }): TipClassifier {
+  const L = src.labels;
+  const ipsi = new Set(src.side === 'right' ? L.ventricleRight : L.ventricleLeft);
+  const contra = new Set(src.side === 'right' ? L.ventricleLeft : L.ventricleRight);
+  const other = new Set(L.ventricleOther);
+  const eloquent = new Set(L.eloquent);
+  const csf = new Set(L.nonTargetCsf);
+  return {
+    label: labelAt,
+    name: (l) => L.names[l],
+    isEloquent: (l) => eloquent.has(l),
+    region: (p) => {
+      const l = labelAt(p);
+      if (ipsi.has(l)) return 'ipsilateral-ventricle';
+      if (other.has(l)) return 'third-ventricle';
+      if (contra.has(l)) return 'contralateral-ventricle';
+      if (eloquent.has(l)) return 'eloquent';
+      if (csf.has(l)) return 'non-target-csf';
+      return l === 0 ? 'outside-brain' : 'parenchyma';
+    },
   };
+}
+
+export const volumeLabeler = (segmentation: Volume) => (p: Vec3) => sampleNearest(segmentation, p);
+
+/** Sample the segmentation every `stepMm` along the shaft. */
+function traverse(entry: Vec3, dir: Vec3, depthMm: number, c: TipClassifier, stepMm = 1) {
+  const traversed: string[] = [];
+  const eloquent = new Set<string>();
+  let last = -1;
+  for (let d = 0; d <= depthMm; d += stepMm) {
+    const l = c.label(add(entry, scale(dir, d)));
+    if (l === 0 || l === last) { last = l; continue; }
+    last = l;
+    const n = c.name(l) ?? `label ${l}`;
+    traversed.push(n);
+    if (c.isEloquent(l) && d < depthMm - stepMm) eloquent.add(n);
+  }
+  return { traversed, eloquentCrossed: [...eloquent] };
 }
 
 function gradeFor(region: TipRegion): KakarlaGrade {
@@ -89,6 +133,7 @@ function gradeFor(region: TipRegion): KakarlaGrade {
     case 'contralateral-ventricle':
     case 'parenchyma':
       return 2;
+    // eloquent, non-target CSF, outside brain
     default:
       return 3;
   }
@@ -116,7 +161,10 @@ export function scoreAttempt(input: AttemptInput, ctx: ScoringContext, cfg: Scor
   const anteriorMm = tip[1] - ctx.target[1];
   const depthMm = input.depthMm - dot(sub(ctx.target, input.entry), dir);
 
-  const region = ctx.classify(tip);
+  const region = ctx.classify.region(tip);
+  const tipLabel = ctx.classify.label(tip);
+  const tipStructure = tipLabel ? ctx.classify.name(tipLabel) : undefined;
+  const { traversed, eloquentCrossed } = traverse(input.entry, dir, input.depthMm, ctx.classify);
   const grade = gradeFor(region);
   const hit = grade === 1;
   const crossesMidline = Math.sign(input.entry[0] - ctx.midlineX) !== Math.sign(tip[0] - ctx.midlineX);
@@ -130,18 +178,21 @@ export function scoreAttempt(input: AttemptInput, ctx: ScoringContext, cfg: Scor
   if (!hit) score = Math.min(score, cfg.missCap);
   score = Math.round(score);
 
-  const feedback = buildFeedback({ entryErrorMm, input, ctx, lateralMm, anteriorMm, depthMm, region, crossesMidline }, cfg);
+  const feedback = buildFeedback(
+    { entryErrorMm, input, ctx, lateralMm, anteriorMm, depthMm, region, tipStructure, eloquentCrossed, crossesMidline }, cfg);
 
   return {
     input, tip, tipToTargetMm, closestApproachMm, angleErrorDeg, entryErrorMm,
-    errors: { lateralMm, anteriorMm, depthMm }, region, grade, hit, crossesMidline, score, feedback,
+    errors: { lateralMm, anteriorMm, depthMm }, region, tipStructure, traversed, eloquentCrossed,
+    grade, hit, crossesMidline, score, feedback,
   };
 }
 
 function buildFeedback(
   r: {
     entryErrorMm: number; input: AttemptInput; ctx: ScoringContext;
-    lateralMm: number; anteriorMm: number; depthMm: number; region: TipRegion; crossesMidline: boolean;
+    lateralMm: number; anteriorMm: number; depthMm: number; region: TipRegion;
+    tipStructure?: string; eloquentCrossed: string[]; crossesMidline: boolean;
   },
   cfg: ScoringConfig,
 ): string[] {
@@ -151,9 +202,12 @@ function buildFeedback(
 
   if (r.region === 'ipsilateral-ventricle' || r.region === 'third-ventricle') out.push('Tip is in the ventricular system: CSF would drain.');
   else if (r.region === 'contralateral-ventricle') out.push('Tip is in the opposite lateral ventricle: functional, but you crossed the septum.');
-  else if (r.region === 'parenchyma') out.push('Tip is in brain tissue: no CSF return. This would need another pass.');
+  else if (r.region === 'parenchyma') out.push(`Tip is in ${r.tipStructure ?? 'brain tissue'}: no CSF return. This would need another pass.`);
+  else if (r.region === 'eloquent') out.push(`Tip is in the ${r.tipStructure ?? 'deep grey matter'}: an eloquent structure. High risk of deficit.`);
+  else if (r.region === 'non-target-csf') out.push('Tip is in extra-axial CSF, not the ventricle: the catheter is too shallow or off target.');
   else out.push('Tip is outside the brain.');
 
+  if (r.eloquentCrossed.length) out.push(`The shaft passed through the ${r.eloquentCrossed.join(', ')}.`);
   if (r.crossesMidline) out.push('The catheter crossed the midline. Aim less medially.');
 
   if (r.entryErrorMm > 10) {

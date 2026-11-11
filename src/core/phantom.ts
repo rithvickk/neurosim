@@ -1,32 +1,68 @@
-import type { CaseManifest, LoadedCase } from '../sim/caseTypes';
+import { type CaseManifest, type LoadedCase, FREESURFER_LABELS } from '../sim/caseTypes';
 import type { Vec3 } from './math';
 import { createVolume } from './volume';
 
 /**
- * Procedural T1-like head phantom. This is a DEVELOPMENT STAND-IN ONLY so the
- * app runs before real imaging is imported. It is anatomically simplified and
- * must never be presented to students as real anatomy.
+ * Procedural head phantom: the shared anatomical definition behind both the
+ * scoring volume (generatePhantomCase) and the 3D placeholder model
+ * (anatomy/procedural.ts). It is anatomically simplified: a development
+ * stand-in until a real anatomical model is imported.
  *
- * Geometry is in RAS+ mm with the head centred at the origin.
+ * Geometry is in RAS+ mm with the cranium centred at the origin. Proportions
+ * are set so the bedside rule works: Kocher's point (~11 cm behind the nasion
+ * along the scalp, 3 cm off midline) + a near-perpendicular pass reaches the
+ * ipsilateral foramen of Monro at ~6.5 cm.
  */
 
 const SPACING = 1.5;
 const FOV: Vec3 = [180, 222, 192];
-const HEAD: Vec3 = [74, 95, 82]; // scalp ellipsoid semi-axes (mm)
 
-type Ellipsoid = { c: Vec3; r: Vec3; label: number };
+export type Ellipsoid = { c: Vec3; r: Vec3; label: number };
 
-const MASK_RIGHT = 1, MASK_LEFT = 2, MASK_THIRD = 3;
-const TARGET_RIGHT: Vec3 = [4, -2, 8];
+// FreeSurfer / SynthSeg label values, so the phantom exercises the same code path as real cases.
+export const L = { vR: 43, vL: 4, v3: 14, wmR: 41, wmL: 2, ctxR: 42, ctxL: 3, caudR: 50, caudL: 11, thalR: 49, thalL: 10, csf: 24 };
 
-function ventricles(): Ellipsoid[] {
+/** Deep structures are shifted forward so the foramen sits under Kocher's point. */
+const DY = 22;
+
+export const PHANTOM = {
+  /** Scalp ellipsoid semi-axes (mm) of the cranial vault. */
+  head: [74, 95, 82] as Vec3,
+  /** Layer depths (mm) below the scalp surface. */
+  layers: { scalp: 6, skull: 13, brain: 16 },
+  /** Bregma line: Kocher's point lies ~1 cm anterior to the coronal suture. */
+  coronalSutureY: 30,
+  lambdaY: -55,
+  nasion: [0, 94.3, -10] as Vec3,
+  target: [4, -2 + DY, 8] as Vec3,
+  kocherXY: [30, 40] as const,
+};
+const HEAD = PHANTOM.head;
+const TARGET_RIGHT = PHANTOM.target;
+
+export function ventricles(): Ellipsoid[] {
   const half = (s: 1 | -1, label: number): Ellipsoid[] => [
-    { c: [14 * s, 12, 18], r: [7, 20, 9], label }, // frontal horn
-    { c: [9 * s, 4, 12], r: [6, 10, 7], label }, // horn → foramen
-    { c: [4 * s, -2, 8], r: [4, 4, 4], label }, // foramen of Monro
-    { c: [16 * s, -20, 24], r: [7, 24, 8], label }, // body
+    { c: [14 * s, 12 + DY, 18], r: [7, 20, 9], label }, // frontal horn
+    { c: [9 * s, 4 + DY, 12], r: [6, 10, 7], label }, // horn → foramen
+    { c: [4 * s, -2 + DY, 8], r: [4, 4, 4], label }, // foramen of Monro
+    { c: [16 * s, -20 + DY, 24], r: [7, 24, 8], label }, // body
+    { c: [20 * s, -46 + DY, 14], r: [8, 10, 12], label }, // atrium
   ];
-  return [...half(1, MASK_RIGHT), ...half(-1, MASK_LEFT), { c: [0, -8, 2], r: [2.5, 16, 12], label: MASK_THIRD }];
+  return [...half(1, L.vR), ...half(-1, L.vL), { c: [0, -8 + DY, 2], r: [2.5, 16, 12], label: L.v3 }];
+}
+
+/** Deep grey nuclei (checked after ventricles, so overlaps resolve to CSF). */
+export function deepNuclei(): Ellipsoid[] {
+  const half = (s: 1 | -1, caud: number, thal: number): Ellipsoid[] => [
+    { c: [21 * s, 12 + DY, 12], r: [5, 12, 8], label: caud }, // caudate head, lateral wall of frontal horn
+    { c: [10 * s, -16 + DY, 4], r: [8, 12, 8], label: thal }, // thalamus
+  ];
+  return [...half(1, L.caudR, L.thalR), ...half(-1, L.caudL, L.thalL)];
+}
+
+/** Point on the scalp ellipsoid above (x, y). */
+export function scalpZ(x: number, y: number): number {
+  return HEAD[2] * Math.sqrt(Math.max(0, 1 - (x / HEAD[0]) ** 2 - (y / HEAD[1]) ** 2));
 }
 
 /** Deterministic PRNG (mulberry32). */
@@ -56,7 +92,8 @@ function insideEllipsoid(e: Ellipsoid, x: number, y: number, z: number) {
   return Math.hypot((x - e.c[0]) / e.r[0], (y - e.c[1]) / e.r[1], (z - e.c[2]) / e.r[2]) <= 1;
 }
 
-export function generatePhantomCase(): LoadedCase {
+/** @param withImage also synthesise T1-like intensities (only needed for 2D slice display). */
+export function generatePhantomCase(withImage = true): LoadedCase {
   const dims = FOV.map((f) => Math.ceil(f / SPACING)) as unknown as [number, number, number];
   const origin = FOV.map((f) => -f / 2) as unknown as Vec3;
   const affine = [
@@ -66,13 +103,14 @@ export function generatePhantomCase(): LoadedCase {
     0, 0, 0, 1,
   ];
   const [nx, ny, nz] = dims;
-  const img = new Float32Array(nx * ny * nz);
+  const img = new Float32Array(withImage ? nx * ny * nz : 1);
   const mask = new Uint8Array(nx * ny * nz);
   const vents = ventricles();
+  const nuclei = deepNuclei();
   const rand = rng(1234);
 
   // T1-like intensities (arbitrary units)
-  const I = { bg: 0.02, scalp: 0.85, skull: 0.08, marrow: 0.35, csf: 0.12, gm: 0.48, wm: 0.78 };
+  const I = { bg: 0.02, scalp: 0.85, skull: 0.08, marrow: 0.35, csf: 0.12, gm: 0.48, wm: 0.78, deep: 0.58 };
 
   for (let k = 0; k < nz; k++) {
     const z = origin[2] + k * SPACING;
@@ -92,21 +130,24 @@ export function generatePhantomCase(): LoadedCase {
         if (depth < 0) v = I.bg;
         else if (depth < 6) v = I.scalp;
         else if (depth < 13) v = depth > 8.5 && depth < 10.5 ? I.marrow : I.skull;
-        else if (depth < brainTop) v = I.csf;
+        else if (depth < brainTop) { v = I.csf; mask[idx] = L.csf; }
         else {
           // Partial-volume blend from cortex to white matter
           const w = smooth(brainTop + gmThickness - 1, brainTop + gmThickness + 1, depth);
           v = I.gm + (I.wm - I.gm) * w;
+          const right = x >= 0;
+          mask[idx] = w < 0.5 ? (right ? L.ctxR : L.ctxL) : (right ? L.wmR : L.wmL);
           // Interhemispheric fissure
-          if (Math.abs(x) < 1.5 && z > -5) v = I.csf;
-        }
-
-        if (depth >= brainTop) {
-          for (const e of vents) {
-            if (insideEllipsoid(e, x, y, z)) { mask[idx] = e.label; v = I.csf; break; }
+          if (Math.abs(x) < 1.5 && z > -5) { v = I.csf; mask[idx] = L.csf; }
+          else {
+            const vent = vents.find((e) => insideEllipsoid(e, x, y, z));
+            const nuc = vent ? undefined : nuclei.find((e) => insideEllipsoid(e, x, y, z));
+            if (vent) { mask[idx] = vent.label; v = I.csf; }
+            else if (nuc) { mask[idx] = nuc.label; v = I.deep; }
           }
         }
 
+        if (!withImage) continue;
         // Smooth bias field + noise, like a real coil
         const bias = 1 + 0.07 * Math.sin(x * 0.02 + 0.5) * Math.cos(y * 0.015) + 0.04 * (z / 100);
         img[idx] = Math.max(0, v * bias + (rand() - 0.5) * 0.04);
@@ -114,26 +155,25 @@ export function generatePhantomCase(): LoadedCase {
     }
   }
 
-  const kocherZ = HEAD[2] * Math.sqrt(1 - (30 / HEAD[0]) ** 2 - (15 / HEAD[1]) ** 2);
+  const [kx, ky] = PHANTOM.kocherXY;
   const manifest: CaseManifest = {
     id: 'phantom',
-    title: 'Synthetic phantom (development only)',
-    description: 'Procedurally generated head. Import a real MRI for training use.',
-    modality: 'Synthetic T1',
+    title: 'Procedural head (placeholder anatomy)',
+    description: 'Procedurally generated head. Import a real anatomical model for training use.',
+    modality: 'Procedural',
     image: '',
-    ventricleMask: '',
+    segmentation: '',
     side: 'right',
     midlineX: 0,
-    landmarks: { kocher: [30, 15, kocherZ], target: TARGET_RIGHT, nasion: [0, HEAD[1], -10] },
-    ventricleLabels: { right: [MASK_RIGHT], left: [MASK_LEFT], other: [MASK_THIRD] },
-    views: { sagittalX: 14, coronalY: 4 },
+    landmarks: { kocher: [kx, ky, scalpZ(kx, ky)], target: TARGET_RIGHT, nasion: PHANTOM.nasion },
+    labels: FREESURFER_LABELS,
     scalpThreshold: 0.4,
   };
 
   return {
     manifest,
-    image: createVolume(dims, img, affine),
-    mask: createVolume(dims, mask, affine, { computeRange: false }),
+    image: withImage ? createVolume(dims, img, affine) : createVolume([1, 1, 1], img, affine, { computeRange: false }),
+    segmentation: createVolume(dims, mask, affine, { computeRange: false }),
     isPhantom: true,
   };
 }

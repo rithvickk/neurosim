@@ -229,3 +229,5 @@ coverage/
 *.nii
 *.nii.gz
 *.dcm
+public/models/**/*.glb
+public/models/**/*.gltf

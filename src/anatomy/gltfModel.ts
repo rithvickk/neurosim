@@ -1,0 +1,191 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Vec3 } from '../core/math';
+import type { LabelScheme, Side } from '../sim/caseTypes';
+import { makeTipClassifier } from '../sim/scoring';
+import { layerMaterial } from '../render/materials';
+import { type LabeledMesh, makeProbe, meshLabeler } from './meshClassifier';
+import type { AnatomyModel, LayerId } from './types';
+
+/**
+ * public/models/<id>/model.json — maps a real anatomical model (GLB) onto the
+ * simulator. See docs/MODELS.md. Mesh names are matched with simple globs
+ * (`*` wildcard, case-insensitive) against each mesh's name and its parents'.
+ */
+export interface ModelManifest {
+  title: string;
+  /** .glb / .gltf file next to model.json. */
+  file: string;
+  attribution?: string;
+  /** Multiply model units to get millimetres (glTF metres → 1000). Default 1000. */
+  scale?: number;
+  /** "gltf": +Y up, +Z = face/anterior (glTF convention). "ras": already RAS. Default "gltf". */
+  axes?: 'gltf' | 'ras';
+  /** Extra rotation (degrees, about RAS x, y, z) and translation (mm), applied last. */
+  rotateDeg?: Vec3;
+  translate?: Vec3;
+  /** Keep the model's own materials/textures instead of NeuroSim's tissue materials. */
+  keepMaterials?: boolean;
+  side: Side;
+  midlineX?: number;
+  /** RAS mm, measured in the app (landmark setup mode). */
+  landmarks?: { kocher?: Vec3; target?: Vec3; nasion?: Vec3 };
+  parts: {
+    skin: string[];
+    skull?: string[];
+    brain?: string[];
+    ventricleRight: string[];
+    ventricleLeft: string[];
+    ventricleOther?: string[];
+    /** Extra-axial / cisternal CSF if the model has it. */
+    nonTargetCsf?: string[];
+    /** Eloquent deep structures, by display name: { "R thalamus": ["Thalamus_R*"] } */
+    eloquent?: Record<string, string[]>;
+  };
+}
+
+const LBL = { vR: 1, vL: 2, vO: 3, csf: 4, brain: 5, deep0: 10 };
+
+const glob = (pattern: string) =>
+  new RegExp('^' + pattern.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i');
+
+function namesOf(o: THREE.Object3D): string[] {
+  const out: string[] = [];
+  for (let n: THREE.Object3D | null = o; n; n = n.parent) if (n.name) out.push(n.name);
+  return out;
+}
+
+const isZero = (v?: Vec3) => !v || v.every((c) => c === 0);
+
+/** Reverse triangle winding (needed when a transform mirrors the mesh). */
+function flipWinding(g: THREE.BufferGeometry) {
+  if (g.index) {
+    const a = g.index.array;
+    for (let i = 0; i < a.length; i += 3) { const t = a[i + 1]; a[i + 1] = a[i + 2]; a[i + 2] = t; }
+    g.index.needsUpdate = true;
+  } else {
+    for (const attr of Object.values(g.attributes)) {
+      const n = attr.itemSize, arr = attr.array as Float32Array;
+      for (let v = 0; v < attr.count; v += 3) for (let k = 0; k < n; k++) {
+        const t = arr[(v + 1) * n + k]; arr[(v + 1) * n + k] = arr[(v + 2) * n + k]; arr[(v + 2) * n + k] = t;
+      }
+      attr.needsUpdate = true;
+    }
+  }
+}
+
+export async function loadGltfAnatomy(baseUrl: string, m: ModelManifest): Promise<{ anatomy: AnatomyModel; warnings: string[] }> {
+  const gltf = await new GLTFLoader().loadAsync(baseUrl + m.file);
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+
+  // Model space → RAS millimetres.
+  const toRas = new THREE.Matrix4();
+  if ((m.axes ?? 'gltf') === 'gltf') {
+    // glTF: X = model's left, Y = up, Z = forward(anterior)  →  RAS: x = -X, y = Z, z = Y
+    toRas.set(-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
+  }
+  const s = m.scale ?? 1000;
+  const M = new THREE.Matrix4()
+    .makeTranslation(...(m.translate ?? [0, 0, 0]))
+    .multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(
+      THREE.MathUtils.degToRad(m.rotateDeg?.[0] ?? 0), THREE.MathUtils.degToRad(m.rotateDeg?.[1] ?? 0), THREE.MathUtils.degToRad(m.rotateDeg?.[2] ?? 0))))
+    .multiply(toRas)
+    .multiply(new THREE.Matrix4().makeScale(s, s, s));
+
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+  console.info('[NeuroSim] meshes in model:', meshes.map((x) => namesOf(x).join(' < ')));
+
+  /** Baked copy of every mesh whose name matches one of the patterns. */
+  const take = (patterns: string[] | undefined, layer: LayerId | null): THREE.Mesh[] => {
+    if (!patterns?.length) return [];
+    const res = patterns.map(glob);
+    return meshes.filter((x) => namesOf(x).some((n) => res.some((r) => r.test(n)))).map((x) => {
+      const geo = x.geometry.clone();
+      const T = new THREE.Matrix4().multiplyMatrices(M, x.matrixWorld);
+      geo.applyMatrix4(T);
+      if (T.determinant() < 0) flipWinding(geo);
+      geo.computeVertexNormals();
+      const mat = m.keepMaterials || !layer ? (x.material as THREE.Material).clone() : layerMaterial(layer);
+      return new THREE.Mesh(geo, mat);
+    });
+  };
+
+  const warnings: string[] = [];
+  const group = (layer: LayerId, ms: THREE.Mesh[]) => {
+    if (!ms.length) return null;
+    const g = new THREE.Group();
+    g.add(...ms);
+    g.name = layer;
+    return g;
+  };
+  const need = (label: string, ms: THREE.Mesh[]) => { if (!ms.length) warnings.push(`no meshes matched parts.${label}`); return ms; };
+
+  const skin = need('skin', take(m.parts.skin, 'skin'));
+  const skull = take(m.parts.skull, 'skull');
+  const brain = take(m.parts.brain, 'brain');
+  const vR = need('ventricleRight', take(m.parts.ventricleRight, 'ventricles'));
+  const vL = need('ventricleLeft', take(m.parts.ventricleLeft, 'ventricles'));
+  const vO = take(m.parts.ventricleOther, 'ventricles');
+  const csf = take(m.parts.nonTargetCsf, null);
+  const deepEntries = Object.entries(m.parts.eloquent ?? {}).map(([name, pats], i) => ({ name, label: LBL.deep0 + i, meshes: take(pats, 'deep') }));
+  if (!skin.length) throw new Error(`model.json: no meshes matched parts.skin. Mesh names are listed in the browser console.`);
+
+  // Classifier: small structures first, brain last.
+  const labeled: LabeledMesh[] = [];
+  const addProbes = (ms: THREE.Mesh[], label: number) => ms.forEach((x) => labeled.push({ label, probe: makeProbe(x.geometry) }));
+  addProbes(vR, LBL.vR); addProbes(vL, LBL.vL); addProbes(vO, LBL.vO);
+  deepEntries.forEach((d) => addProbes(d.meshes, d.label));
+  addProbes(csf, LBL.csf);
+  addProbes(brain, LBL.brain);
+
+  const names: Record<number, string> = { [LBL.vR]: 'R lateral ventricle', [LBL.vL]: 'L lateral ventricle', [LBL.vO]: '3rd/4th ventricle', [LBL.csf]: 'extra-axial CSF', [LBL.brain]: 'brain' };
+  deepEntries.forEach((d) => { names[d.label] = d.name; });
+  const labels: LabelScheme = {
+    ventricleRight: [LBL.vR], ventricleLeft: [LBL.vL], ventricleOther: [LBL.vO],
+    eloquent: deepEntries.map((d) => d.label), nonTargetCsf: [LBL.csf], names,
+  };
+
+  // Pick surface: all skin meshes merged (positions only).
+  const pickGeo = mergeGeometries(skin.map((x) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', x.geometry.attributes.position.clone());
+    if (x.geometry.index) g.setIndex(x.geometry.index.clone());
+    return g.index ? g.toNonIndexed() : g;
+  }), false);
+  const pick = new THREE.Mesh(pickGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  pick.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(group('skin', skin)!);
+  const center = box.getCenter(new THREE.Vector3());
+  const brainBox = brain.length ? new THREE.Box3().setFromObject(group('brain', brain)!) : box;
+  const focus = brainBox.getCenter(new THREE.Vector3());
+
+  const kocher = m.landmarks?.kocher, target = m.landmarks?.target;
+  const landmarksSet = !isZero(kocher) && !isZero(target);
+  if (!landmarksSet) warnings.push('landmarks.kocher / landmarks.target are not set: landmark setup mode, scoring off');
+
+  const anatomy: AnatomyModel = {
+    title: m.title,
+    attribution: m.attribution,
+    isPlaceholder: false,
+    side: m.side,
+    midlineX: m.midlineX ?? center.x,
+    landmarks: { kocher: kocher ?? [0, 0, 0], target: target ?? [0, 0, 0], nasion: m.landmarks?.nasion },
+    landmarksSet,
+    layers: {
+      skin: group('skin', skin),
+      skull: group('skull', skull),
+      brain: group('brain', brain),
+      ventricles: group('ventricles', [...vR, ...vL, ...vO]),
+      deep: group('deep', deepEntries.flatMap((d) => d.meshes)),
+    },
+    pickSurface: pick,
+    center: [center.x, center.y, center.z],
+    classifier: makeTipClassifier(meshLabeler(labeled), { side: m.side, labels }),
+    focus: [focus.x, focus.y, focus.z],
+  };
+  return { anatomy, warnings };
+}

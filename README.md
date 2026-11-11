@@ -1,43 +1,46 @@
 # NeuroSim: EVD Trajectory Trainer
 
-A browser-based trainer for planning external ventricular drain (EVD) placement on real MRI. Students choose an entry point near Kocher's point, aim the catheter in sagittal and coronal views, and get instant scoring and an overlay of the ideal path.
+A browser-based 3D trainer for external ventricular drain (EVD) placement. Students find Kocher's point on a realistic head, aim the catheter in 3D, and get instant scoring, a Kakarla grade and an overlay of the ideal path.
 
 ## Run
 
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm test         # scoring / trajectory / session tests
+npm test
 ```
 
-The app shows a **synthetic phantom** until real imaging is imported. See [docs/DATA.md](docs/DATA.md).
+The app shows a **procedural placeholder head** until a real anatomical model is imported. [docs/MODELS.md](docs/MODELS.md) explains how.
+
+## What a student does
+
+1. **Entry:** rotate the head and click the scalp. Optional landmark guides show the nasion, midline, 11 cm mark and mid-pupillary line.
+2. **Aim:** the catheter starts perpendicular to the skull. Drag to move its tip, and check from the front and side views. Set the depth; the catheter has 1 cm marks, as at the bedside.
+3. **Pass:** see the score, the Kakarla grade, the tip-to-target distance, the angle error, the distance from Kocher's point, the structures the shaft crossed, and directional feedback. The ideal path appears as a green ghost catheter.
+4. **Retry:** session history shows whether the tip error is shrinking.
+
+There are two modes. **Learn** shows a see-through head with the brain and ventricles visible. **Exam** is like the bedside: only the scalp is visible until the pass, then the anatomy is revealed.
 
 ## Architecture
 
 ```
 src/
-  core/          imaging layer, no React
-    math.ts        Vec3 / 4x4 affine helpers (RAS+ mm everywhere)
-    volume.ts      Volume type, trilinear/nearest sampling, scalp-surface finder
-    niftiLoader.ts .nii / .nii.gz loading via nifti-reader-js (uses sform/qform affine)
-    phantom.ts     procedural head for development only
-  sim/           simulation rules, no React, unit-tested
-    caseTypes.ts   case.json schema
-    loadCase.ts    loads a case, or falls back to the phantom
-    trajectory.ts  two-view aim → 3D direction, tip position, ideal path
-    scoring.ts     tip error, angle error, entry error, Kakarla grade, rule-based feedback
-    session.ts     reducer: entry → aim → result → retry
-  views/         rendering
-    viewGeometry.ts plane ↔ world ↔ screen transforms (radiological convention)
-    SliceView.tsx   world-space slice renderer + overlay canvas + pointer input
-  ui/Panels.tsx  step instructions, score card, attempt history
-  App.tsx        connects the case, session and views
-scripts/prepare_case.py   reorients and compresses a scan and its ventricle mask into a case
+  core/            math (RAS+ mm), Volume sampling, scoring phantom definition
+  anatomy/         3D patient models, no React
+    types.ts         AnatomyModel: layers, pick surface, landmarks, classifier
+    procedural*.ts   placeholder head/brain/ventricles (built in a Web Worker)
+    surfaceNets.ts   SDF → smooth mesh;  sdf.ts / noise.ts: shapes and cortical folds
+    gltfModel.ts     imports a real anatomical GLB via model.json
+    meshClassifier.ts point-in-mesh, so imported ventricles can be scored
+  sim/             scoring, trajectory and session rules, no React, unit-tested
+  render/          three.js scene (HeadScene.tsx) and tissue materials
+  ui/Panels.tsx    steps, score card, history, layers, camera views
+  App.tsx          connects the anatomy, session and scene
 ```
 
 Design rules:
-- **All geometry is in world millimetres (RAS+).** Pixels appear only inside `SliceView`. Scores are therefore physically meaningful, and the same code works for any scan resolution or orientation.
-- **Simulation logic is pure** (`core/` and `sim/` have no React). It is testable, and it can move to a 3D renderer later without being rewritten.
+- **All geometry is in world millimetres (RAS+, z up).** Scores are physically meaningful, and any model can be used once it is mapped into that space.
+- **Simulation logic is pure** (`core/`, `anatomy/` and `sim/` have no React). The scoring engine doesn't care whether the anatomy came from the procedural phantom or an imported mesh.
 - **Scoring is rule-based and configurable** (`DEFAULT_SCORING` in `sim/scoring.ts`).
 
 Educational use only. Not a medical device.

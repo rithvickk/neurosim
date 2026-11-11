@@ -38,3 +38,16 @@ export const toScreen = (vp: Viewport, u: number, v: number): [number, number] =
 
 export const fromScreen = (vp: Viewport, x: number, y: number): [number, number] =>
   [vp.extent.uMin + (x - vp.offX) / vp.scale, vp.extent.vMin + (y - vp.offY) / vp.scale];
+
+/** Apply zoom (1 = fit) around a plane-mm centre. Zoom 1 with the extent centre equals the fitted viewport. */
+export function zoomViewport(base: Viewport, width: number, height: number, zoom: number, center: [number, number]): Viewport {
+  const scale = base.scale * zoom;
+  return {
+    scale,
+    offX: width / 2 - (center[0] - base.extent.uMin) * scale,
+    offY: height / 2 - (center[1] - base.extent.vMin) * scale,
+    extent: base.extent,
+  };
+}
+
+export const extentCenter = (e: Extent): [number, number] => [(e.uMin + e.uMax) / 2, (e.vMin + e.vMax) / 2];
