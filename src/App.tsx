@@ -1,12 +1,18 @@
-import { useEffect, useMemo, useReducer, useState } from 'react';
-import type { Vec3 } from './core/math';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { type Vec3, distance } from './core/math';
 import { loadAnatomy } from './anatomy/loadAnatomy';
 import { type AnatomyModel, LAYER_IDS, type LayerId } from './anatomy/types';
-import { HeadScene, type ViewName } from './render/HeadScene';
+import { HeadScene, type Interaction, type ViewName } from './render/HeadScene';
 import { scoreAttempt } from './sim/scoring';
-import { initialSession, sessionReducer } from './sim/session';
-import { aimToDirection, directionToAim } from './sim/trajectory';
-import { AttemptHistory, LayersPanel, ScorePanel, StepPanel, ViewButtons, type ViewMode } from './ui/Panels';
+import {
+  MAX_PASSES, SKULL_MM, TOOL_FOR_STEP, TOOL_TOLERANCE_MM, initialSession, procedureScore, sessionReducer, type Step,
+} from './sim/session';
+import { aimToDirection, catheterTip, directionToAim } from './sim/trajectory';
+import { type Vitals, initialVitals, stepVitals } from './sim/vitals';
+import {
+  AttemptHistory, LayersPanel, ProcedurePanel, ScorePanel, StepPanel, TOOL_INFO, Toolbar, ViewButtons, type ViewMode,
+} from './ui/Panels';
+import { VitalsMonitor } from './ui/VitalsMonitor';
 
 type Layers = Record<LayerId, number>;
 const PRESETS: Record<'learn' | 'exam' | 'reveal', Layers> = {
@@ -14,6 +20,8 @@ const PRESETS: Record<'learn' | 'exam' | 'reveal', Layers> = {
   exam: { skin: 1, skull: 1, brain: 1, ventricles: 1, deep: 1 },
   reveal: { skin: 0.12, skull: 0.14, brain: 0.26, ventricles: 1, deep: 0.6 },
 };
+
+const INTERACTION: Record<Step, Interaction> = { mark: 'pick', incise: 'pick', drill: 'hold', dura: 'pick', pass: 'aim', review: 'rotate' };
 
 export default function App() {
   const modelId = new URLSearchParams(location.search).get('model') ?? 'default';
@@ -37,6 +45,8 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
   const [showGuides, setShowGuides] = useState(false);
   const [view, setView] = useState<{ name: ViewName; nonce: number }>({ name: 'oblique', nonce: 0 });
   const [hover, setHover] = useState<Vec3 | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [vitals, setVitals] = useState<Vitals>(initialVitals);
 
   const scoringCtx = useMemo(() => ({
     kocher: a.landmarks.kocher, target: a.landmarks.target, side: a.side, midlineX: a.midlineX, classify: a.classifier,
@@ -44,89 +54,169 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
   const available = useMemo(() => Object.fromEntries(LAYER_IDS.map((id) => [id, !!a.layers[id]])) as Record<LayerId, boolean>, [a]);
   const direction = aimToDirection(s.aim);
 
-  const changeMode = (m: ViewMode) => { setMode(m); setLayers(PRESETS[m]); };
+  // CSF return: the live tip is inside the ventricular system. Real, immediate bedside feedback.
+  const csf = useMemo(() => {
+    if (s.step !== 'pass' || !s.entry || s.depthMm < 5 || !a.landmarksSet) return false;
+    const region = a.classifier.region(catheterTip(s.entry, direction, s.depthMm));
+    return region === 'ipsilateral-ventricle' || region === 'third-ventricle' || region === 'contralateral-ventricle';
+  }, [s.step, s.entry, s.depthMm, direction, a]);
+  const draining = csf || (s.step === 'review' && !!s.current?.hit);
 
-  /** Bedside technique: start perpendicular to the skull at the chosen entry point. */
-  const confirmEntry = () => {
-    const n = s.entryNormal;
-    dispatch({ type: 'confirmEntry', aim: n && n[2] < -0.2 ? directionToAim(n) : undefined });
+  // Physiology clock.
+  const drainingRef = useRef(draining);
+  drainingRef.current = draining;
+  useEffect(() => {
+    const id = setInterval(() => setVitals((v) => stepVitals(v, 0.25, drainingRef.current)), 250);
+    return () => clearInterval(id);
+  }, []);
+
+  // Twist drill: advances while the button is held.
+  useEffect(() => {
+    if (!s.drilling) return;
+    let last = performance.now();
+    const id = setInterval(() => {
+      const now = performance.now();
+      dispatch({ type: 'drillAdvance', dtS: (now - last) / 1000 });
+      last = now;
+    }, 50);
+    return () => clearInterval(id);
+  }, [s.drilling]);
+
+  const flash = (text: string) => { setNotice(text); setTimeout(() => setNotice(null), 2200); };
+  const nearMark = (p: Vec3) => !!s.entry && distance(p, s.entry) <= TOOL_TOLERANCE_MM;
+
+  const onPick = (p: Vec3, n: Vec3) => {
+    switch (s.step) {
+      case 'mark': dispatch({ type: 'setEntry', entry: p, normal: n }); break;
+      case 'incise': nearMark(p) ? dispatch({ type: 'incise' }) : flash('Place the scalpel on the mark.'); break;
+      case 'dura': nearMark(p) ? dispatch({ type: 'openDura' }) : flash('Place the perforator in the burr hole.'); break;
+    }
+  };
+  const onHoldStart = (p: Vec3) => {
+    if (s.step !== 'drill') return;
+    if (nearMark(p)) dispatch({ type: 'drillStart' });
+    else flash('Place the drill on the mark.');
   };
 
-  const submit = () => {
+  const placeCatheter = () => {
     if (!s.entry) return;
-    dispatch({ type: 'submit', result: scoreAttempt({ entry: s.entry, direction, depthMm: s.depthMm }, scoringCtx) });
+    dispatch({ type: 'placeCatheter', result: scoreAttempt({ entry: s.entry, direction, depthMm: s.depthMm }, scoringCtx) });
     if (mode === 'exam') setLayers(PRESETS.reveal); // show what happened inside
   };
-
-  const retry = () => {
-    dispatch({ type: 'retry' });
+  const newProcedure = () => {
+    dispatch({ type: 'newProcedure' });
+    setVitals(initialVitals());
     setLayers(PRESETS[mode]);
   };
+  const changeMode = (m: ViewMode) => { setMode(m); setLayers(PRESETS[m]); };
+
+  const tool = TOOL_FOR_STEP[s.step];
+  const targetText = (() => {
+    const cm = (s.depthMm / 10).toFixed(1);
+    switch (s.step) {
+      case 'mark': return s.entry ? 'Marked · confirm, or click again to move the mark' : "Target: Kocher's point · click the scalp";
+      case 'incise': return 'Target: skin over the mark · click to incise';
+      case 'drill':
+        if (s.plunged) return 'Plunged! The bit is in brain. Release.';
+        if (s.drilling) return `Drilling ${s.drillMm.toFixed(1)} / ${SKULL_MM.toFixed(1)} mm · release at the give`;
+        return s.drillMm > 0 ? `${s.drillMm.toFixed(1)} / ${SKULL_MM} mm · hold to keep drilling` : 'Target: outer table · hold left button on the mark';
+      case 'dura': return 'Target: dura · click the burr hole';
+      case 'pass': return csf ? `Depth ${cm} cm · CSF return — stop here and place` : `Depth ${cm} cm · no CSF yet · left-drag to aim`;
+      case 'review': return 'Left-drag: rotate · Right-drag: pan · Scroll: zoom';
+    }
+  })();
+
+  const canScore = a.landmarksSet;
+  const final = procedureScore(s);
 
   return (
     <div className="app">
       <header>
         <h1>NeuroSim <span>EVD Trajectory Trainer</span></h1>
-        <div className="case-info">{a.title} · {a.side} side</div>
+        <div className="case-info">{a.title} · {a.side} side · acute hydrocephalus</div>
       </header>
       {warning && <div className="banner">{warning}</div>}
 
       <main>
+        <nav className="left">
+          <ProcedurePanel step={s.step} />
+          <LayersPanel
+            layers={layers} available={available} mode={mode} showGuides={showGuides} hasGuides={!!a.guides}
+            onLayer={(id, v) => setLayers((l) => ({ ...l, [id]: v }))} onMode={changeMode} onGuides={() => setShowGuides((g) => !g)}
+          />
+        </nav>
+
         <div className="stage">
           <HeadScene
             anatomy={a}
             layers={layers}
-            phase={s.phase}
+            interaction={INTERACTION[s.step]}
             entry={s.entry}
             entryNormal={s.entryNormal}
-            direction={direction}
-            depthMm={s.depthMm}
-            result={s.current}
+            wound={{ marked: s.step !== 'mark', incised: s.incised, drillMm: s.drillMm, plunged: s.plunged, duraOpen: s.duraOpen }}
+            catheter={s.step === 'pass' ? { direction, depthMm: s.depthMm, csf } : undefined}
+            result={s.step === 'review' ? s.current : undefined}
             showTarget={s.showTarget}
             showGuides={showGuides}
             view={view}
-            onPickEntry={(p, n) => dispatch({ type: 'setEntry', entry: p, normal: n })}
+            onPick={onPick}
+            onHoldStart={onHoldStart}
+            onHoldEnd={() => dispatch({ type: 'drillStop' })}
             onAim={(d) => dispatch({ type: 'setAim', aim: directionToAim(d) })}
             onHover={setHover}
           />
+          <div className="vignette" />
           <ViewButtons onView={(name) => setView((v) => ({ name, nonce: v.nonce + 1 }))} />
-          <div className="stage-hint">
-            {s.phase === 'aim' ? 'Left-drag: move catheter tip · Right-drag: rotate · Scroll: zoom' : 'Left-drag: rotate · Right-drag: pan · Scroll: zoom'}
+          {notice && <div className="notice">{notice}</div>}
+          <div className={`target-bar ${csf ? 'csf' : ''} ${s.plunged && s.step === 'drill' ? 'alarm' : ''}`}>
+            {tool && <span className="tool-name">{TOOL_INFO[tool].name}</span>}
+            <span>{targetText}</span>
+            {s.step === 'drill' && (
+              <span className="drill-gauge"><i style={{ width: `${Math.min(100, (s.drillMm / SKULL_MM) * 100)}%` }} /></span>
+            )}
           </div>
+          <Toolbar step={s.step} />
         </div>
 
         <aside>
-          <StepPanel phase={s.phase} />
+          <VitalsMonitor vitals={vitals} bloodLossMl={s.bloodLossMl} />
+          <div className="aside-scroll">
+          <StepPanel step={s.step} />
           <section className="panel controls">
-            {s.phase === 'entry' && (
-              <button disabled={!s.entry} onClick={confirmEntry}>{s.entry ? 'Confirm entry point' : 'Click the scalp to choose an entry'}</button>
+            {s.step === 'mark' && (
+              <button disabled={!s.entry} onClick={() => dispatch({ type: 'confirmMark' })}>{s.entry ? 'Confirm mark' : 'Click the scalp to mark'}</button>
             )}
-            {s.phase === 'aim' && (
+            {s.step === 'pass' && (
               <>
                 <label>
-                  Insertion depth: <strong>{(s.depthMm / 10).toFixed(1)} cm</strong>
-                  <input type="range" min={30} max={90} step={1} value={s.depthMm} onChange={(e) => dispatch({ type: 'setDepth', depthMm: Number(e.target.value) })} />
+                  Catheter depth: <strong>{(s.depthMm / 10).toFixed(1)} cm</strong>{csf && <em className="csf-flag"> CSF ✓</em>}
+                  <input type="range" min={0} max={90} step={1} value={s.depthMm} onChange={(e) => dispatch({ type: 'setDepth', depthMm: Number(e.target.value) })} />
                 </label>
-                <button onClick={submit} disabled={!a.landmarksSet}>{a.landmarksSet ? 'Pass catheter' : 'Set landmarks to enable scoring'}</button>
+                <button onClick={placeCatheter} disabled={!canScore || s.depthMm < 20}>
+                  {canScore ? 'Remove stylet and secure' : 'Set landmarks to enable scoring'}
+                </button>
               </>
             )}
-            {s.phase === 'result' && <button onClick={retry}>Try again</button>}
+            {s.step === 'review' && (
+              <>
+                {s.current && !s.current.hit && s.passes < MAX_PASSES && (
+                  <button onClick={() => dispatch({ type: 'anotherPass' })}>Withdraw and pass again ({s.passes}/{MAX_PASSES})</button>
+                )}
+                {s.current && !s.current.hit && s.passes >= MAX_PASSES && (
+                  <p className="warn-text">Three passes without CSF: stop and get image guidance.</p>
+                )}
+                <button className={s.current?.hit ? '' : 'secondary'} onClick={newProcedure}>New patient</button>
+              </>
+            )}
             <label className="toggle">
               <input type="checkbox" checked={s.showTarget} onChange={() => dispatch({ type: 'toggleTarget' })} /> Show target (practice aid)
             </label>
           </section>
-          {s.phase === 'result' && s.current && <ScorePanel r={s.current} />}
+          {s.step === 'review' && s.current && final !== undefined && (
+            <ScorePanel r={s.current} finalScore={final} complications={s.complications} />
+          )}
           <AttemptHistory attempts={s.attempts} />
-          <LayersPanel
-            layers={layers}
-            available={available}
-            mode={mode}
-            showGuides={showGuides}
-            hasGuides={!!a.guides}
-            onLayer={(id, v) => setLayers((l) => ({ ...l, [id]: v }))}
-            onMode={changeMode}
-            onGuides={() => setShowGuides((g) => !g)}
-          />
+          </div>
         </aside>
       </main>
 

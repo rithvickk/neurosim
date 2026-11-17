@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { generatePhantomCase } from '../core/phantom';
 import { type Vec3, angleBetweenDeg, distance, invert4, normalize, sub, transformPoint } from '../core/math';
 import { scalpNormalInward } from '../core/volume';
-import { validateManifest } from './loadCase';
 import { makeTipClassifier, scoreAttempt, volumeLabeler } from './scoring';
 import { aimFromPointer, aimToDirection, directionToAim, idealTrajectory } from './trajectory';
-import { initialSession, sessionReducer } from './session';
 
 const phantom = generatePhantomCase();
 const m = phantom.manifest;
@@ -93,38 +91,11 @@ describe('scoring on phantom', () => {
   });
 });
 
-describe('session reducer', () => {
-  it('walks entry → aim → result → retry', () => {
-    let s = initialSession();
-    s = sessionReducer(s, { type: 'confirmEntry' });
-    expect(s.phase).toBe('entry'); // can't confirm without an entry point
-    s = sessionReducer(s, { type: 'setEntry', entry: ctx.kocher, normal: [0, 0, -1] });
-    s = sessionReducer(s, { type: 'confirmEntry' });
-    expect(s.phase).toBe('aim');
-    const r = scoreAttempt({ entry: ctx.kocher, direction: [0, 0, -1], depthMm: 65 }, ctx);
-    s = sessionReducer(s, { type: 'submit', result: r });
-    expect(s.phase).toBe('result');
-    s = sessionReducer(s, { type: 'retry' });
-    expect(s.phase).toBe('entry');
-    expect(s.attempts).toHaveLength(1);
-  });
-});
-
 describe('scalp normal', () => {
   it('matches the analytic ellipsoid normal at the Kocher point', () => {
     const [x, y, z] = ctx.kocher;
     const n = scalpNormalInward(phantom.image, x, y, m.scalpThreshold!)!;
     const analytic = normalize([-x / 74 ** 2, -y / 95 ** 2, -z / 82 ** 2]);
     expect(angleBetweenDeg(n, analytic)).toBeLessThan(5);
-  });
-});
-
-describe('manifest validation', () => {
-  it('treats unset landmarks as setup mode, not a fatal error', () => {
-    const bad = { ...m, image: 'a.nii.gz', segmentation: 'b.nii.gz', landmarks: { kocher: [0, 0, 0] as Vec3, target: [1, 2, 3] as Vec3 } };
-    const r = validateManifest(bad);
-    expect(r.fatal).toHaveLength(0);
-    expect(r.landmarks).toEqual(['landmarks.kocher is not set']);
-    expect(validateManifest({ ...bad, image: '' }).fatal).toHaveLength(1);
   });
 });

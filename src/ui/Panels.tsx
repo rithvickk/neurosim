@@ -1,34 +1,97 @@
 import type { AttemptResult } from '../sim/scoring';
-import type { Phase } from '../sim/session';
+import { type Complication, STEPS, type Step, TOOL_FOR_STEP, type Tool } from '../sim/session';
 import { LAYER_IDS, type LayerId } from '../anatomy/types';
 import type { ViewName } from '../render/HeadScene';
 
-const STEPS: Record<Phase, { n: number; title: string; body: string }> = {
-  entry: {
-    n: 1,
-    title: 'Choose your entry point',
-    body: "Click the scalp to mark your entry point. Kocher's point is about 11 cm behind the nasion along the midline and 3 cm lateral (the mid-pupillary line), roughly 1 cm in front of the coronal suture. Drag to rotate the head.",
+export const STEP_INFO: Record<Step, { title: string; short: string; body: string }> = {
+  mark: {
+    title: "Mark Kocher's point",
+    short: 'Mark entry',
+    body: "With the marker, click the scalp at Kocher's point: about 11 cm behind the nasion along the midline and 3 cm lateral, on the mid-pupillary line, about 1 cm in front of the coronal suture. Drag to rotate the head; use the landmark guides if you need them.",
   },
-  aim: {
-    n: 2,
-    title: 'Aim the catheter',
-    body: 'The catheter starts perpendicular to the skull. Drag to move its tip. Check from the front (aim at the ipsilateral medial canthus) and from the side (aim at the tragus). Right-drag rotates the view. Set the depth, then pass the catheter.',
+  incise: {
+    title: 'Skin incision',
+    short: 'Incision',
+    body: 'Make a 2–3 cm incision over the mark, down to bone. Click the mark with the scalpel.',
   },
-  result: {
-    n: 3,
-    title: 'Review',
-    body: 'The green ghost catheter is the ideal path from Kocher’s point to the foramen of Monro (red). Orange marks your tip. Rotate to inspect it from every side.',
+  drill: {
+    title: 'Twist-drill burr hole',
+    short: 'Burr hole',
+    body: 'Place the drill on the mark and hold the left button, keeping the bit perpendicular to the skull. Release as soon as you feel the give of the inner table at about 7 mm. Drilling on past that plunges the bit into brain.',
+  },
+  dura: {
+    title: 'Open the dura',
+    short: 'Dura',
+    body: 'Click the burr hole with the perforator to puncture the dura. With raised pressure, expect a brisk flash of CSF.',
+  },
+  pass: {
+    title: 'Pass the catheter',
+    short: 'Catheter',
+    body: 'The catheter starts perpendicular to the skull. Drag to adjust the aim: at the ipsilateral medial canthus from the front, at the tragus from the side. Advance with the depth control and stop at the first CSF return, usually 5–6.5 cm. Never pass beyond 7 cm.',
+  },
+  review: {
+    title: 'Review placement',
+    short: 'Review',
+    body: 'The green ghost catheter is the ideal path from Kocher’s point to the foramen of Monro (red). Orange marks your tip. Rotate the head to inspect it, then start a new patient or, if there was no CSF, withdraw and pass again.',
   },
 };
 
-export function StepPanel({ phase }: { phase: Phase }) {
-  const s = STEPS[phase];
+export const TOOL_INFO: Record<Tool, { name: string; hint: string }> = {
+  marker: { name: 'Skin marker', hint: 'Click the scalp' },
+  scalpel: { name: 'No. 11 scalpel', hint: 'Click the mark' },
+  drill: { name: 'Twist drill', hint: 'Hold left button on the mark' },
+  perforator: { name: 'Dura perforator', hint: 'Click the burr hole' },
+  catheter: { name: 'EVD catheter + stylet', hint: 'Drag to aim · advance with depth' },
+};
+
+/** Numbered checklist down the left of the OR view. */
+export function ProcedurePanel({ step }: { step: Step }) {
+  const idx = STEPS.indexOf(step);
+  return (
+    <section className="panel procedure">
+      <h3>Procedure</h3>
+      <ol>
+        {STEPS.map((s, i) => (
+          <li key={s} className={i < idx ? 'done' : i === idx ? 'active' : ''}>
+            <span className="n">{i < idx ? '✓' : i + 1}</span>
+            <span>{STEP_INFO[s].short}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+export function StepPanel({ step }: { step: Step }) {
+  const s = STEP_INFO[step];
   return (
     <section className="panel">
-      <div className="step-label">Step {s.n} of 3</div>
+      <div className="step-label">Step {STEPS.indexOf(step) + 1} of {STEPS.length}</div>
       <h2>{s.title}</h2>
       <p>{s.body}</p>
     </section>
+  );
+}
+
+const TOOL_ICONS: Record<Tool, JSX.Element> = {
+  marker: <svg viewBox="0 0 24 24"><path d="M4 20l3-1 11-11-2-2L5 17l-1 3z" /><path d="M14 6l2 2" /></svg>,
+  scalpel: <svg viewBox="0 0 24 24"><path d="M3 21l6-2L21 7l-4-4L5 15l-2 6z" /><path d="M14 6l4 4" /></svg>,
+  drill: <svg viewBox="0 0 24 24"><path d="M3 9h11v6H3z" /><path d="M14 11h5l2 1-2 1h-5" /><path d="M6 15v5h4v-5" /></svg>,
+  perforator: <svg viewBox="0 0 24 24"><path d="M12 3v14" /><path d="M9 17h6l-3 4z" /><path d="M9 3h6" /></svg>,
+  catheter: <svg viewBox="0 0 24 24"><path d="M4 4c6 0 6 8 10 8s4 8 6 8" /><circle cx="20" cy="20" r="1.5" /></svg>,
+};
+
+export function Toolbar({ step }: { step: Step }) {
+  const active = TOOL_FOR_STEP[step];
+  return (
+    <div className="toolbar">
+      {(Object.keys(TOOL_INFO) as Tool[]).map((t) => (
+        <div key={t} className={`tool ${t === active ? 'active' : ''}`} title={TOOL_INFO[t].hint}>
+          {TOOL_ICONS[t]}
+          <span>{TOOL_INFO[t].name}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -42,20 +105,24 @@ const REGION_TEXT: Record<AttemptResult['region'], string> = {
   'outside-brain': 'Outside brain',
 };
 
-export function ScorePanel({ r }: { r: AttemptResult }) {
+export function ScorePanel({ r, finalScore, complications }: { r: AttemptResult; finalScore: number; complications: Complication[] }) {
   return (
     <section className="panel">
       <div className={`verdict ${r.hit ? 'hit' : 'miss'}`}>
-        <span className="score">{r.score}</span>
-        <span>{r.hit ? 'Hit' : 'Miss'} · Kakarla grade {r.grade}</span>
+        <span className="score">{finalScore}</span>
+        <span>{r.hit ? 'CSF obtained' : 'No CSF'} · Kakarla grade {r.grade}</span>
       </div>
       <dl className="metrics">
         <dt>Tip to target</dt><dd>{r.tipToTargetMm.toFixed(1)} mm</dd>
         <dt>Angle error</dt><dd>{r.angleErrorDeg.toFixed(1)}°</dd>
         <dt>Entry to Kocher's</dt><dd>{r.entryErrorMm.toFixed(1)} mm</dd>
         <dt>Tip location</dt><dd>{r.tipStructure ?? REGION_TEXT[r.region]}</dd>
+        {complications.length > 0 && <><dt>Complications</dt><dd>−{complications.reduce((s, c) => s + c.penalty, 0)} pts</dd></>}
       </dl>
-      <ul className="feedback">{r.feedback.map((f) => <li key={f}>{f}</li>)}</ul>
+      <ul className="feedback">
+        {complications.map((c) => <li key={c.text} className="warn">{c.text}</li>)}
+        {r.feedback.map((f) => <li key={f}>{f}</li>)}
+      </ul>
       {r.traversed.length > 0 && (
         <p className="path"><strong>Path:</strong> {r.traversed.join(' → ')}</p>
       )}
@@ -82,7 +149,7 @@ export function AttemptHistory({ attempts }: { attempts: AttemptResult[] }) {
       </table>
       {attempts.length > 1 && (
         <p className="trend">
-          Tip error {last < first ? 'down' : 'up'} {Math.abs(first - last).toFixed(1)} mm since attempt 1.
+          Tip error {last < first ? 'down' : 'up'} {Math.abs(first - last).toFixed(1)} mm since pass 1.
         </p>
       )}
     </section>
@@ -110,7 +177,7 @@ export function LayersPanel(p: {
         <button className={p.mode === 'learn' ? 'on' : ''} onClick={() => p.onMode('learn')}>Learn</button>
         <button className={p.mode === 'exam' ? 'on' : ''} onClick={() => p.onMode('exam')}>Exam</button>
       </div>
-      <p>{p.mode === 'learn' ? 'See-through head: the brain and ventricles are visible while you plan.' : 'Like the bedside: only the scalp is visible until you pass the catheter.'}</p>
+      <p>{p.mode === 'learn' ? 'See-through head: the brain and ventricles are visible while you work.' : 'Like the bedside: only the scalp is visible until the catheter is placed.'}</p>
       {LAYER_IDS.filter((id) => p.available[id]).map((id) => (
         <label key={id} className="slider">
           <span>{LAYER_NAMES[id]}</span>

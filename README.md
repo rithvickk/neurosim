@@ -1,8 +1,12 @@
 # NeuroSim: EVD Trajectory Trainer
 
-A browser-based 3D trainer for external ventricular drain (EVD) placement. Students find Kocher's point on a realistic head, aim the catheter in 3D, and get instant scoring, a Kakarla grade and an overlay of the ideal path.
+A browser-based operating-room simulator for external ventricular drain (EVD) placement. Students work through the bedside procedure on a 3D head, from marking Kocher's point to the first CSF return, with a live patient monitor and instant, rule-based scoring.
 
-## Run
+![NeuroSim: passing the catheter with the vitals monitor and procedure checklist](docs/screenshot.png)
+
+Educational use only. Not a medical device.
+
+## Run it
 
 ```bash
 npm install
@@ -10,37 +14,54 @@ npm run dev      # http://localhost:5173
 npm test
 ```
 
-The app shows a **procedural placeholder head** until a real anatomical model is imported. [docs/MODELS.md](docs/MODELS.md) explains how.
+Needs Node 20+ and a browser with WebGL (any current Chrome, Edge, Firefox or Safari).
 
-## What a student does
+The app ships with a **procedural placeholder head**. For realistic anatomy, import a real anatomical model: see [docs/MODELS.md](docs/MODELS.md).
 
-1. **Entry:** rotate the head and click the scalp. Optional landmark guides show the nasion, midline, 11 cm mark and mid-pupillary line.
-2. **Aim:** the catheter starts perpendicular to the skull. Drag to move its tip, and check from the front and side views. Set the depth; the catheter has 1 cm marks, as at the bedside.
-3. **Pass:** see the score, the Kakarla grade, the tip-to-target distance, the angle error, the distance from Kocher's point, the structures the shaft crossed, and directional feedback. The ideal path appears as a green ghost catheter.
-4. **Retry:** session history shows whether the tip error is shrinking.
+## The procedure
 
-There are two modes. **Learn** shows a see-through head with the brain and ventricles visible. **Exam** is like the bedside: only the scalp is visible until the pass, then the anatomy is revealed.
+| Step | Instrument | What the student does | What the sim checks |
+|---|---|---|---|
+| 1. Mark entry | Skin marker | Finds Kocher's point from the nasion, midline, mid-pupillary line and coronal suture | Distance from the true point |
+| 2. Incision | No. 11 scalpel | Clicks the mark | Scalpel on the mark |
+| 3. Burr hole | Twist drill | Holds the button; releases at the give of the inner table (~7 mm) | Plunging into brain is a complication |
+| 4. Dura | Perforator | Opens the dura | — |
+| 5. Catheter | EVD catheter | Aims (medial canthus, tragus) and advances to the first CSF return | Tip location, depth, structures crossed |
+| 6. Review | — | Sees the ideal path, the Kakarla grade and directional feedback | Up to three passes; each extra pass is penalised |
+
+The **patient monitor** shows ECG, arterial and ICP waveforms. The patient starts with raised ICP and a Cushing response (hypertension, bradycardia). ICP falls once CSF drains. Blood loss accumulates with the incision, drilling, plunging and extra passes.
+
+**Learn mode** shows a see-through head. **Exam mode** is like the bedside: only the scalp is visible until the catheter is placed.
+
+Mouse: left button is the instrument; right-drag rotates, middle-drag pans, scroll zooms. Camera presets: Front, Right, Left, Top, Surgeon, 3/4.
 
 ## Architecture
 
 ```
 src/
-  core/            math (RAS+ mm), Volume sampling, scoring phantom definition
+  core/            math (RAS+ mm, z up), volume sampling, the scoring phantom
   anatomy/         3D patient models, no React
-    types.ts         AnatomyModel: layers, pick surface, landmarks, classifier
     procedural*.ts   placeholder head/brain/ventricles (built in a Web Worker)
-    surfaceNets.ts   SDF → smooth mesh;  sdf.ts / noise.ts: shapes and cortical folds
     gltfModel.ts     imports a real anatomical GLB via model.json
     meshClassifier.ts point-in-mesh, so imported ventricles can be scored
-  sim/             scoring, trajectory and session rules, no React, unit-tested
-  render/          three.js scene (HeadScene.tsx) and tissue materials
-  ui/Panels.tsx    steps, score card, history, layers, camera views
-  App.tsx          connects the anatomy, session and scene
+  sim/             rules, no React, unit-tested
+    session.ts       the procedure state machine (steps, drilling, complications, passes)
+    scoring.ts       tip/angle/entry error, Kakarla grade, structures crossed, feedback
+    vitals.ts        physiology (ICP, Cushing response) and waveform shapes
+  render/          three.js scene, tissue materials, catheter, wound
+  ui/              checklist, toolbar, vitals monitor, score card, layers
+scripts, docs/     model import guide
 ```
 
 Design rules:
 - **All geometry is in world millimetres (RAS+, z up).** Scores are physically meaningful, and any model can be used once it is mapped into that space.
-- **Simulation logic is pure** (`core/`, `anatomy/` and `sim/` have no React). The scoring engine doesn't care whether the anatomy came from the procedural phantom or an imported mesh.
-- **Scoring is rule-based and configurable** (`DEFAULT_SCORING` in `sim/scoring.ts`).
+- **Simulation logic is pure** (`core/`, `anatomy/`, `sim/` have no React). The procedure, scoring and physiology are tested without a browser.
+- **Scoring is rule-based and configurable** (`DEFAULT_SCORING` in `sim/scoring.ts`, penalties in `sim/session.ts`).
 
-Educational use only. Not a medical device.
+## Deploy
+
+Pushing to `main` runs the tests and publishes the app to GitHub Pages (`.github/workflows/`). Enable Pages once in the repository settings: Settings → Pages → Source: GitHub Actions.
+
+## License
+
+MIT. Anatomical models you import carry their own licences; keep the attribution in `model.json`.
