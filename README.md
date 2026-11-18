@@ -2,7 +2,7 @@
 
 A browser-based operating-room simulator for external ventricular drain (EVD) placement. Students work through the bedside procedure on a 3D head, from marking Kocher's point to the first CSF return, with a live patient monitor and instant, rule-based scoring.
 
-![NeuroSim: passing the catheter with the vitals monitor and procedure checklist](docs/screenshot.png)
+![NeuroSim: the BodyParts3D head in Learn mode, with the procedure checklist and vitals monitor](docs/screenshot.png)
 
 Educational use only. Not a medical device.
 
@@ -16,7 +16,7 @@ npm test
 
 Needs Node 20+ and a browser with WebGL (any current Chrome, Edge, Firefox or Safari).
 
-The app ships with a **procedural placeholder head**. For realistic anatomy, import a real anatomical model: see [docs/MODELS.md](docs/MODELS.md).
+The app ships with a real adult head built from [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html) (© The Database Center for Life Science, CC BY 4.0). [docs/MODELS.md](docs/MODELS.md) explains how it is built and how to import a different model.
 
 ## The procedure
 

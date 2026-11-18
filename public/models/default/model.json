@@ -1,0 +1,71 @@
+{
+  "title": "Adult head (BodyParts3D)",
+  "file": "head.glb",
+  "attribution": "BodyParts3D, © The Database Center for Life Science, licensed under CC BY 4.0",
+  "scale": 1000,
+  "axes": "gltf",
+  "side": "right",
+  "midlineX": 0,
+  "parts": {
+    "skin": [
+      "Skin"
+    ],
+    "skull": [
+      "Skull"
+    ],
+    "brain": [
+      "Brain_*"
+    ],
+    "brainInterior": [
+      "BrainInner"
+    ],
+    "ventricleRight": [
+      "Ventricle_Lateral_R"
+    ],
+    "ventricleLeft": [
+      "Ventricle_Lateral_L"
+    ],
+    "ventricleOther": [
+      "Ventricle_Third",
+      "Ventricle_Aqueduct",
+      "Ventricle_Fourth"
+    ],
+    "eloquent": {
+      "R thalamus": [
+        "Thalamus_R"
+      ],
+      "L thalamus": [
+        "Thalamus_L"
+      ],
+      "R caudate": [
+        "Caudate_R"
+      ],
+      "L caudate": [
+        "Caudate_L"
+      ],
+      "R internal capsule": [
+        "InternalCapsule_R"
+      ],
+      "L internal capsule": [
+        "InternalCapsule_L"
+      ]
+    }
+  },
+  "landmarks": {
+    "kocher": [
+      28.7,
+      56.5,
+      75
+    ],
+    "target": [
+      3.4,
+      16.2,
+      15.5
+    ],
+    "nasion": [
+      0,
+      102.8,
+      -10
+    ]
+  }
+}

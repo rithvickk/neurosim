@@ -1,6 +1,25 @@
-# Making NeuroSim look real: importing an anatomical 3D model
+# NeuroSim's head model, and how to import another
 
-NeuroSim shows a **procedural placeholder head** until you import a real anatomical model. The placeholder is anatomically simplified: good for development, not for teaching anatomy.
+NeuroSim ships with a real adult head in `public/models/default/`: skin, skull, brain, ventricles, thalamus, caudate and internal capsule from **BodyParts3D** (© The Database Center for Life Science, CC BY 4.0).
+
+## Rebuilding the default head
+
+`scripts/build-head-model.mjs` builds it from the BodyParts3D OBJ files. No Blender needed.
+
+1. Download `partof_BP3D_4.0_obj_99.zip` and `isa_BP3D_4.0_obj_99.zip` from the [BodyParts3D archive](https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/) and extract both into one folder.
+2. Run `node scripts/build-head-model.mjs <that folder>`.
+
+The script crops the body skin to the head, merges and simplifies the meshes, converts them to NeuroSim's orientation, and writes `head.glb` and `model.json`. It also places the landmarks:
+
+- **Nasion:** the dip in the midline face profile between the nose tip and the brow.
+- **Kocher's point:** 11 cm behind the nasion along the midline scalp, then 3 cm to the right along the scalp.
+- **Target:** just inside the right lateral ventricle at the foramen of Monro (the closest approach of the lateral and third ventricles).
+
+`src/anatomy/defaultModel.test.ts` checks the result: the ideal pass must reach the right lateral ventricle and score Kakarla grade 1. These landmarks are computed, not clinician-checked. See Step 5.
+
+If no `model.json` is found, the app falls back to a **procedural placeholder head**.
+
+## Importing a different model
 
 A model is a folder `public/models/<id>/` containing:
 
@@ -66,6 +85,8 @@ The **ventricles must be closed meshes** (watertight). NeuroSim tests whether th
 | `scale` | Multiplies model units to give **millimetres**. Use `1` if the numbers are already mm (BodyParts3D exported as-is) and `1000` if they are metres. If the head looks tiny or huge, fix this first. |
 | `axes` | `"gltf"` means the exported file is +Y up with the face toward +Z (Blender's default glTF export). Use `"ras"` if the file is already in RAS. |
 | `rotateDeg`, `translate` | Optional fine adjustments applied after `axes`. Use them if the face points the wrong way. |
+| `parts.brainInterior` | Optional. Brain tissue that is scored but not drawn, such as white matter under the cortex. |
+| `landmarks.nasion` | Optional. When set, the app draws the landmark guides (midline, 11 cm mark, mid-pupillary lines) on the scalp. |
 | `parts` | Name patterns. `*` is a wildcard and matching ignores case. The browser console (F12) lists every mesh name in the file, so you can see what to match. |
 | `keepMaterials` | `true` keeps the model's own textures. `false` (the default) applies NeuroSim's tissue materials. |
 
@@ -86,8 +107,4 @@ Ask a neurosurgery resident to check the landmarks, do five passes, and confirm 
 
 ### Keeping models out of git
 
-Add this to `.gitignore` if your licence doesn't allow redistribution, or the files are too large:
-
-```
-public/models/**/*.glb
-```
+`.gitignore` excludes `public/models/**/*.glb` except the default head. Only commit another model if its licence allows redistribution.

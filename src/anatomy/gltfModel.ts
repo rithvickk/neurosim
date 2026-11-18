@@ -5,6 +5,7 @@ import type { Vec3 } from '../core/math';
 import type { LabelScheme, Side } from '../sim/caseTypes';
 import { makeTipClassifier } from '../sim/scoring';
 import { layerMaterial } from '../render/materials';
+import { buildSurfaceGuides } from './guides';
 import { type LabeledMesh, makeProbe, meshLabeler } from './meshClassifier';
 import type { AnatomyModel, LayerId } from './types';
 
@@ -35,6 +36,8 @@ export interface ModelManifest {
     skin: string[];
     skull?: string[];
     brain?: string[];
+    /** Brain tissue that is scored but not drawn (white matter under the cortex). */
+    brainInterior?: string[];
     ventricleRight: string[];
     ventricleLeft: string[];
     ventricleOther?: string[];
@@ -77,7 +80,16 @@ function flipWinding(g: THREE.BufferGeometry) {
 
 export async function loadGltfAnatomy(baseUrl: string, m: ModelManifest): Promise<{ anatomy: AnatomyModel; warnings: string[] }> {
   const gltf = await new GLTFLoader().loadAsync(baseUrl + m.file);
-  const root = gltf.scene;
+  return buildGltfAnatomy(gltf.scene, m);
+}
+
+/** Same, from an in-memory .glb (used by tests, which have no server to fetch from). */
+export async function parseGltfAnatomy(glb: ArrayBuffer, m: ModelManifest): Promise<{ anatomy: AnatomyModel; warnings: string[] }> {
+  const gltf = await new GLTFLoader().parseAsync(glb, '');
+  return buildGltfAnatomy(gltf.scene, m);
+}
+
+function buildGltfAnatomy(root: THREE.Object3D, m: ModelManifest): { anatomy: AnatomyModel; warnings: string[] } {
   root.updateMatrixWorld(true);
 
   // Model space → RAS millimetres.
@@ -126,6 +138,7 @@ export async function loadGltfAnatomy(baseUrl: string, m: ModelManifest): Promis
   const skin = need('skin', take(m.parts.skin, 'skin'));
   const skull = take(m.parts.skull, 'skull');
   const brain = take(m.parts.brain, 'brain');
+  const brainInterior = take(m.parts.brainInterior, null);
   const vR = need('ventricleRight', take(m.parts.ventricleRight, 'ventricles'));
   const vL = need('ventricleLeft', take(m.parts.ventricleLeft, 'ventricles'));
   const vO = take(m.parts.ventricleOther, 'ventricles');
@@ -140,6 +153,7 @@ export async function loadGltfAnatomy(baseUrl: string, m: ModelManifest): Promis
   deepEntries.forEach((d) => addProbes(d.meshes, d.label));
   addProbes(csf, LBL.csf);
   addProbes(brain, LBL.brain);
+  addProbes(brainInterior, LBL.brain);
 
   const names: Record<number, string> = { [LBL.vR]: 'R lateral ventricle', [LBL.vL]: 'L lateral ventricle', [LBL.vO]: '3rd/4th ventricle', [LBL.csf]: 'extra-axial CSF', [LBL.brain]: 'brain' };
   deepEntries.forEach((d) => { names[d.label] = d.name; });
@@ -187,5 +201,7 @@ export async function loadGltfAnatomy(baseUrl: string, m: ModelManifest): Promis
     classifier: makeTipClassifier(meshLabeler(labeled), { side: m.side, labels }),
     focus: [focus.x, focus.y, focus.z],
   };
+  const nasion = m.landmarks?.nasion;
+  if (nasion && !isZero(nasion)) anatomy.guides = buildSurfaceGuides(pick, nasion, anatomy.midlineX, anatomy.focus);
   return { anatomy, warnings };
 }

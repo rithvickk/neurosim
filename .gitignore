@@ -225,9 +225,11 @@ node_modules/
 .vite/
 coverage/
 
-# --- Imaging data (large, licensed separately; see docs/DATA.md) ---
+# --- Imaging data and models (large, licensed separately; see docs/MODELS.md) ---
 *.nii
 *.nii.gz
 *.dcm
 public/models/**/*.glb
 public/models/**/*.gltf
+# The default head is BodyParts3D (CC BY 4.0), so it ships with the app.
+!public/models/default/head.glb
