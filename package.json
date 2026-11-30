@@ -2,7 +2,14 @@
   "name": "neurosim",
   "private": true,
   "version": "0.1.0",
-  "description": "EVD trajectory trainer: practice external ventricular drain planning on real MRI in the browser.",
+  "description": "Browser-based operating-room simulator for practising external ventricular drain (EVD) placement on a 3D head.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rithvickk/neurosim.git"
+  },
+  "homepage": "https://rithvickk.github.io/neurosim/",
+  "keywords": ["neurosurgery", "medical-education", "simulation", "evd", "threejs", "react", "webgl"],
   "type": "module",
   "scripts": {
     "dev": "vite",

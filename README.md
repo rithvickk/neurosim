@@ -1,22 +1,42 @@
-# NeuroSim: EVD Trajectory Trainer
+<div align="center">
 
-A browser-based operating-room simulator for external ventricular drain (EVD) placement. Students work through the bedside procedure on a 3D head, from marking Kocher's point to the first CSF return, with a live patient monitor and instant, rule-based scoring.
+# NeuroSim
 
-![NeuroSim: the BodyParts3D head in Learn mode, with the procedure checklist and vitals monitor](docs/screenshot.png)
+**An operating-room simulator for external ventricular drain (EVD) placement, in the browser.**
 
-Educational use only. Not a medical device.
+[![CI](https://github.com/rithvickk/neurosim/actions/workflows/ci.yml/badge.svg)](https://github.com/rithvickk/neurosim/actions/workflows/ci.yml)
+[![Live demo](https://img.shields.io/badge/demo-GitHub%20Pages-4da3ff)](https://rithvickk.github.io/neurosim/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-## Run it
+**[▶ Try it in your browser](https://rithvickk.github.io/neurosim/)** · no install, no account
 
-```bash
-npm install
-npm run dev      # http://localhost:5173
-npm test
-```
+![NeuroSim: a see-through 3D head with the procedure checklist on the left and a live patient monitor on the right](docs/screenshot.png)
 
-Needs Node 20+ and a browser with WebGL (any current Chrome, Edge, Firefox or Safari).
+</div>
 
-The app ships with a real adult head built from [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html) (© The Database Center for Life Science, CC BY 4.0). [docs/MODELS.md](docs/MODELS.md) explains how it is built and how to import a different model.
+## What is this?
+
+An **external ventricular drain** is a thin tube that a neurosurgeon passes through the skull into the brain's fluid-filled ventricles. It drains cerebrospinal fluid (CSF) and relieves dangerous pressure inside the head. It is one of the first procedures neurosurgery residents learn, and it is usually done at the bedside by feel, using surface landmarks rather than live imaging.
+
+NeuroSim lets students rehearse that procedure on a real 3D head:
+
+1. **Find the entry point** (Kocher's point) from landmarks on the scalp.
+2. **Make the incision and drill the burr hole**, stopping before the drill plunges into the brain.
+3. **Aim and advance the catheter** until CSF returns.
+4. **Get scored right away:** where the tip landed, which structures it crossed, the Kakarla grade, and specific feedback on what to change next time.
+
+A patient monitor runs the whole time. The patient starts with high intracranial pressure (ICP), and the ICP falls once you reach CSF. Complications and extra passes show up in the vitals and the score.
+
+> ⚠️ **Educational use only.** NeuroSim is a learning tool, not a medical device. Its landmarks and scoring have not been clinically validated.
+
+## Features
+
+- **Six-step procedure** with real instruments: skin marker, No. 11 scalpel, twist drill, dura perforator and EVD catheter.
+- **Real anatomy:** an adult head built from [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html), with skin, skull, brain, ventricles, thalamus, caudate and internal capsule.
+- **Live physiology:** ECG, arterial and ICP waveforms. The patient shows a Cushing response, and blood loss builds up as you work.
+- **Learn and Exam modes:** a see-through head while you learn, and only the scalp (as at the bedside) when you are tested.
+- **Rule-based scoring** in real millimetres: entry error, tip error, angle, depth, structures crossed and Kakarla grade. Up to three passes, with a penalty for each extra one.
+- **Bring your own model:** import any anatomical glTF head. See [docs/MODELS.md](docs/MODELS.md).
 
 ## The procedure
 
@@ -24,44 +44,77 @@ The app ships with a real adult head built from [BodyParts3D](https://dbarchive.
 |---|---|---|---|
 | 1. Mark entry | Skin marker | Finds Kocher's point from the nasion, midline, mid-pupillary line and coronal suture | Distance from the true point |
 | 2. Incision | No. 11 scalpel | Clicks the mark | Scalpel on the mark |
-| 3. Burr hole | Twist drill | Holds the button; releases at the give of the inner table (~7 mm) | Plunging into brain is a complication |
+| 3. Burr hole | Twist drill | Holds the button and releases at the give of the inner table (~7 mm) | Plunging into the brain counts as a complication |
 | 4. Dura | Perforator | Opens the dura | — |
-| 5. Catheter | EVD catheter | Aims (medial canthus, tragus) and advances to the first CSF return | Tip location, depth, structures crossed |
-| 6. Review | — | Sees the ideal path, the Kakarla grade and directional feedback | Up to three passes; each extra pass is penalised |
+| 5. Catheter | EVD catheter | Aims (medial canthus, tragus) and advances until CSF returns | Tip location, depth, structures crossed |
+| 6. Review | — | Sees the ideal path, the Kakarla grade and directional feedback | Each extra pass is penalised |
 
-The **patient monitor** shows ECG, arterial and ICP waveforms. The patient starts with raised ICP and a Cushing response (hypertension, bradycardia). ICP falls once CSF drains. Blood loss accumulates with the incision, drilling, plunging and extra passes.
+## Controls
 
-**Learn mode** shows a see-through head. **Exam mode** is like the bedside: only the scalp is visible until the catheter is placed.
+| Action | Input |
+|---|---|
+| Pick up an instrument | Click it in the tray, or press `1`–`5` |
+| Use the instrument | Left click |
+| Put the instrument down | `H` or `Esc` (left-drag then rotates) |
+| Rotate | Right-drag |
+| Pan | Middle-drag |
+| Zoom | Scroll |
+| Camera presets | Front, Right, Left, Top, Surgeon, 3/4 |
 
-Mouse: left button is the instrument; right-drag rotates, middle-drag pans, scroll zooms. Camera presets: Front, Right, Left, Top, Surgeon, 3/4.
+Picking the wrong instrument for a step gives a warning. You can switch on **landmark guides** (nasion, midline, 11 cm mark, mid-pupillary lines) and a **target aid** for practice.
 
-## Architecture
+## Run it locally
+
+You need Node 20+ and a browser with WebGL (any current Chrome, Edge, Firefox or Safari).
+
+```bash
+git clone https://github.com/rithvickk/neurosim.git
+cd neurosim
+npm install
+npm run dev      # opens at http://localhost:5173
+```
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Starts the dev server with hot reload |
+| `npm test` | Runs the unit tests (procedure, scoring, physiology, anatomy) |
+| `npm run typecheck` | Type-checks the project |
+| `npm run build` | Builds a production version into `dist/` |
+
+## How it works
+
+Built with **TypeScript**, **React** and **three.js**, bundled with **Vite** and tested with **Vitest**.
 
 ```
 src/
-  core/            math (RAS+ mm, z up), volume sampling, the scoring phantom
-  anatomy/         3D patient models, no React
-    procedural*.ts   placeholder head/brain/ventricles (built in a Web Worker)
-    gltfModel.ts     imports a real anatomical GLB via model.json
-    meshClassifier.ts point-in-mesh, so imported ventricles can be scored
-  sim/             rules, no React, unit-tested
-    session.ts       the procedure state machine (steps, drilling, complications, passes)
-    scoring.ts       tip/angle/entry error, Kakarla grade, structures crossed, feedback
-    vitals.ts        physiology (ICP, Cushing response) and waveform shapes
-  render/          three.js scene, tissue materials, catheter, wound
-  ui/              checklist, toolbar, vitals monitor, score card, layers
-scripts, docs/     model import guide
+  core/        math (RAS+ millimetres, z up), volume sampling, the scoring phantom
+  anatomy/     3D patient models (no React)
+    gltfModel.ts        loads a real anatomical GLB described by model.json
+    meshClassifier.ts   point-in-mesh tests, so the catheter tip can be scored
+    procedural*.ts      fallback placeholder head, built in a Web Worker
+  sim/         the rules (no React, unit-tested)
+    session.ts          procedure state machine: steps, drilling, complications, passes
+    scoring.ts          tip, angle and entry error, Kakarla grade, feedback
+    vitals.ts           physiology (ICP, Cushing response) and waveform shapes
+  render/      three.js scene, tissue materials, catheter, wound
+  ui/          checklist, instrument tray, vitals monitor, score card
+scripts/       builds the default head from BodyParts3D
+docs/          model import guide
 ```
 
-Design rules:
-- **All geometry is in world millimetres (RAS+, z up).** Scores are physically meaningful, and any model can be used once it is mapped into that space.
-- **Simulation logic is pure** (`core/`, `anatomy/`, `sim/` have no React). The procedure, scoring and physiology are tested without a browser.
-- **Scoring is rule-based and configurable** (`DEFAULT_SCORING` in `sim/scoring.ts`, penalties in `sim/session.ts`).
+Design decisions:
 
-## Deploy
+- **All geometry is in world millimetres (RAS+, z up),** so every score is a physical distance. Any model can be used once it is mapped into that space.
+- **Simulation logic is pure.** `core/`, `anatomy/` and `sim/` have no React, so the procedure, scoring and physiology are tested without a browser.
+- **Scoring is configurable.** Thresholds are in `DEFAULT_SCORING` in [src/sim/scoring.ts](src/sim/scoring.ts), and penalties are in [src/sim/session.ts](src/sim/session.ts).
 
-Pushing to `main` runs the tests and publishes the app to GitHub Pages (`.github/workflows/`). Enable Pages once in the repository settings: Settings → Pages → Source: GitHub Actions.
+## Deployment
 
-## License
+Every push to `main` runs the tests and publishes the app to GitHub Pages ([.github/workflows/](.github/workflows/)). To set it up in a fork, open **Settings → Pages** and set **Source** to **GitHub Actions**.
 
-MIT. Anatomical models you import carry their own licences; keep the attribution in `model.json`.
+## Credits and licence
+
+- Code: [MIT](LICENSE) © Rithvick Kasireddy
+- Head model: [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html), © The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+Models you import carry their own licences. Keep their attribution in `model.json`.
