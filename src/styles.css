@@ -59,9 +59,13 @@ main { flex: 1; display: grid; grid-template-columns: 230px 1fr 350px; min-heigh
 .drill-gauge i { display: block; height: 100%; background: linear-gradient(90deg, #ffd166, #ff8a4d); }
 
 .toolbar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 4px; padding: 8px 12px; background: linear-gradient(180deg, transparent, rgba(5, 7, 10, 0.9) 35%); }
-.tool { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 108px; padding: 6px 4px; border-radius: 6px; font-size: 10.5px; color: var(--muted); border: 1px solid transparent; }
+button.tool { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 104px; padding: 6px 4px; border-radius: 6px; font-size: 10.5px; font-weight: 500; color: var(--muted); background: transparent; border: 1px solid transparent; }
+button.tool:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 .tool svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.tool.active { color: var(--text); background: rgba(77, 163, 255, 0.16); border-color: rgba(77, 163, 255, 0.6); }
+.tool kbd { position: absolute; top: 3px; right: 6px; font: 9px ui-monospace, Consolas, monospace; color: #6b7686; }
+button.tool.active { color: var(--text); background: rgba(77, 163, 255, 0.18); border-color: rgba(77, 163, 255, 0.7); }
+button.tool.needed { color: var(--warn); border-color: rgba(255, 209, 102, 0.55); animation: needed 1.6s ease-in-out infinite; }
+@keyframes needed { 50% { border-color: rgba(255, 209, 102, 0.15); } }
 
 /* --- Right: monitor, step, score --- */
 aside { border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
@@ -123,6 +127,7 @@ footer { display: flex; gap: 16px; justify-content: space-between; padding: 6px 
   main { grid-template-columns: 1fr; grid-template-rows: auto 65vh auto; }
   .left { border-right: 0; border-bottom: 1px solid var(--border); }
   aside { border-left: 0; border-top: 1px solid var(--border); }
-  .tool { width: 68px; }
+  button.tool { width: 56px; }
   .tool span { display: none; }
 }
+.muted-flag { color: var(--muted); font-style: normal; font-size: 12px; }

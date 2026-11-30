@@ -78,6 +78,50 @@ function flipWinding(g: THREE.BufferGeometry) {
   }
 }
 
+/**
+ * Scanned skin usually has open eye slits with no eyes behind them, so the
+ * skull shows through. Find each slit (where rays pass through the face beside
+ * the nasion) and fill it with a closed lid, as in theatre where the eyes are taped.
+ */
+function closedEyelids(pick: THREE.Mesh, nasion: Vec3, midlineX: number, mat: THREE.Material | null): THREE.Mesh[] {
+  const rc = new THREE.Raycaster();
+  const front = (x: number, z: number) => {
+    rc.set(new THREE.Vector3(x, nasion[1] + 150, z), new THREE.Vector3(0, -1, 0));
+    const h = rc.intersectObject(pick, false)[0];
+    return h ? h.point.y : -Infinity;
+  };
+  const out: THREE.Mesh[] = [];
+  for (const side of [1, -1]) {
+    // Sample the face in the orbital region: 14–52 mm lateral, 34 mm below to 8 mm above the nasion.
+    const grid: { x: number; z: number; y: number }[] = [];
+    for (let dx = 14; dx <= 52; dx += 1.5) for (let dz = -34; dz <= 8; dz += 1.5) {
+      const x = midlineX + side * dx, z = nasion[2] + dz, y = front(x, z);
+      if (y > -Infinity) grid.push({ x, z, y });
+    }
+    if (!grid.length) continue;
+    // The opening: rays that pass through the face into the head (> 25 mm behind the face around them).
+    const faceY = [...grid].sort((p, q) => p.y - q.y)[Math.floor(grid.length / 2)].y;
+    const hole = grid.filter((g) => g.y < faceY - 25);
+    if (!hole.length) continue;
+    const box = new THREE.Box2();
+    hole.forEach((g) => box.expandByPoint(new THREE.Vector2(g.x, g.z)));
+    const c = box.getCenter(new THREE.Vector2()), size = box.getSize(new THREE.Vector2());
+    // Lid level: the skin just around the opening.
+    const rx = size.x / 2 + 3, rz = size.y / 2 + 3, ry = 8;
+    const rim = grid
+      .filter((g) => g.y >= faceY - 25 && Math.abs(g.x - c.x) < rx + 3 && Math.abs(g.z - c.y) < rz + 3)
+      .map((g) => g.y).sort((p, q) => p - q);
+    if (!rim.length) continue;
+    const rimY = rim[Math.floor(rim.length / 2)];
+    const lid = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), mat ?? new THREE.MeshStandardMaterial({ color: '#d9a28a' }));
+    lid.scale.set(rx, ry, rz);
+    lid.position.set(c.x, rimY - 1.5 - ry, c.y); // lid front just behind the rim of the opening
+    lid.name = side > 0 ? 'Eyelid_R' : 'Eyelid_L';
+    out.push(lid);
+  }
+  return out;
+}
+
 export async function loadGltfAnatomy(baseUrl: string, m: ModelManifest): Promise<{ anatomy: AnatomyModel; warnings: string[] }> {
   const gltf = await new GLTFLoader().loadAsync(baseUrl + m.file);
   return buildGltfAnatomy(gltf.scene, m);
@@ -148,12 +192,12 @@ function buildGltfAnatomy(root: THREE.Object3D, m: ModelManifest): { anatomy: An
 
   // Classifier: small structures first, brain last.
   const labeled: LabeledMesh[] = [];
-  const addProbes = (ms: THREE.Mesh[], label: number) => ms.forEach((x) => labeled.push({ label, probe: makeProbe(x.geometry) }));
+  const addProbes = (ms: THREE.Mesh[], label: number, enclosed = false) => ms.forEach((x) => labeled.push({ label, probe: makeProbe(x.geometry), enclosed }));
   addProbes(vR, LBL.vR); addProbes(vL, LBL.vL); addProbes(vO, LBL.vO);
   deepEntries.forEach((d) => addProbes(d.meshes, d.label));
   addProbes(csf, LBL.csf);
-  addProbes(brain, LBL.brain);
-  addProbes(brainInterior, LBL.brain);
+  addProbes(brain, LBL.brain, true); // sulcal CSF between cortex and white matter scores as brain
+  addProbes(brainInterior, LBL.brain, true);
 
   const names: Record<number, string> = { [LBL.vR]: 'R lateral ventricle', [LBL.vL]: 'L lateral ventricle', [LBL.vO]: '3rd/4th ventricle', [LBL.csf]: 'extra-axial CSF', [LBL.brain]: 'brain' };
   deepEntries.forEach((d) => { names[d.label] = d.name; });
@@ -202,6 +246,10 @@ function buildGltfAnatomy(root: THREE.Object3D, m: ModelManifest): { anatomy: An
     focus: [focus.x, focus.y, focus.z],
   };
   const nasion = m.landmarks?.nasion;
-  if (nasion && !isZero(nasion)) anatomy.guides = buildSurfaceGuides(pick, nasion, anatomy.midlineX, anatomy.focus);
+  if (nasion && !isZero(nasion)) {
+    anatomy.guides = buildSurfaceGuides(pick, nasion, anatomy.midlineX, anatomy.focus);
+    const lids = closedEyelids(pick, nasion, anatomy.midlineX, m.keepMaterials ? null : layerMaterial('skin'));
+    if (lids.length) anatomy.layers.skin!.add(...lids);
+  }
   return { anatomy, warnings };
 }

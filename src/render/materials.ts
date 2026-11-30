@@ -10,7 +10,8 @@ export function layerMaterial(layer: LayerId, opts: { vertexColors?: boolean } =
   switch (layer) {
     case 'skin':
       return new THREE.MeshPhysicalMaterial({
-        color: '#d9a28a', roughness: 0.52, metalness: 0,
+        // Double-sided: the neck is cut open (HeadScene's drape plane), so the inside must render too.
+        color: '#d9a28a', roughness: 0.52, metalness: 0, side: THREE.DoubleSide,
         sheen: 0.7, sheenColor: new THREE.Color('#ff9a7a'), sheenRoughness: 0.45,
         clearcoat: 0.12, clearcoatRoughness: 0.6,
       });
@@ -42,18 +43,43 @@ export const catheterMaterial = () =>
 
 export const markingMaterial = () => new THREE.MeshStandardMaterial({ color: '#1d2433', roughness: 0.6 });
 
-/** Apply a layer's opacity to every mesh in it, keeping depth sorting sane. */
+const depthOnly = {
+  front: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, transparent: true }),
+  double: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, transparent: true, side: THREE.DoubleSide }),
+};
+
+/**
+ * Apply a layer's opacity to every mesh in it.
+ *
+ * A see-through layer would otherwise blend all of its surfaces: near and far
+ * walls, inner and outer tables of the skull, overlapping gyri. That reads as a
+ * milky haze. Instead each translucent mesh gets a depth-only twin drawn just
+ * before it, so only its nearest surface is blended over what lies inside.
+ * Layers are drawn inside-out (renderOrder), so inner structures stay visible.
+ */
 export function setLayerOpacity(obj: THREE.Object3D, opacity: number, renderOrder: number) {
   obj.visible = opacity > 0.01;
-  obj.traverse((o) => {
-    const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
-    if (!m) return;
-    o.renderOrder = renderOrder;
-    for (const mat of Array.isArray(m) ? m : [m]) {
+  const translucent = opacity < 0.999;
+  const meshes: THREE.Mesh[] = [];
+  obj.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.depthTwin) meshes.push(o as THREE.Mesh); });
+  for (const mesh of meshes) {
+    mesh.renderOrder = renderOrder;
+    for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       mat.opacity = opacity;
-      mat.transparent = opacity < 0.999;
-      mat.depthWrite = opacity >= 0.999;
+      mat.transparent = translucent;
+      mat.depthWrite = !translucent;
+      mat.depthFunc = THREE.LessEqualDepth;
       mat.needsUpdate = true;
     }
-  });
+    let twin = mesh.children.find((c) => c.userData.depthTwin) as THREE.Mesh | undefined;
+    if (!twin) {
+      const first = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      twin = new THREE.Mesh(mesh.geometry, first.side === THREE.DoubleSide ? depthOnly.double : depthOnly.front);
+      twin.userData.depthTwin = true;
+      twin.raycast = () => {};
+      mesh.add(twin);
+    }
+    twin.visible = translucent;
+    twin.renderOrder = renderOrder - 0.5;
+  }
 }

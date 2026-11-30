@@ -7,7 +7,7 @@ export const STEP_INFO: Record<Step, { title: string; short: string; body: strin
   mark: {
     title: "Mark Kocher's point",
     short: 'Mark entry',
-    body: "With the marker, click the scalp at Kocher's point: about 11 cm behind the nasion along the midline and 3 cm lateral, on the mid-pupillary line, about 1 cm in front of the coronal suture. Drag to rotate the head; use the landmark guides if you need them.",
+    body: "With the marker, click the scalp at Kocher's point: about 11 cm behind the nasion along the midline and 3 cm lateral, on the mid-pupillary line, about 1 cm in front of the coronal suture. Right-drag (or the hand tool) rotates the head; use the landmark guides if you need them.",
   },
   incise: {
     title: 'Skin incision',
@@ -27,7 +27,7 @@ export const STEP_INFO: Record<Step, { title: string; short: string; body: strin
   pass: {
     title: 'Pass the catheter',
     short: 'Catheter',
-    body: 'The catheter starts perpendicular to the skull. Drag to adjust the aim: at the ipsilateral medial canthus from the front, at the tragus from the side. Advance with the depth control and stop at the first CSF return, usually 5–6.5 cm. Never pass beyond 7 cm.',
+    body: 'The catheter starts perpendicular to the skull. Left-drag to adjust the aim: at the ipsilateral medial canthus from the front, at the tragus from the side. Advance with the depth control and stop at the first CSF return, usually 5–6.5 cm. Never pass beyond 7 cm.',
   },
   review: {
     title: 'Review placement',
@@ -81,15 +81,31 @@ const TOOL_ICONS: Record<Tool, JSX.Element> = {
   catheter: <svg viewBox="0 0 24 24"><path d="M4 4c6 0 6 8 10 8s4 8 6 8" /><circle cx="20" cy="20" r="1.5" /></svg>,
 };
 
-export function Toolbar({ step }: { step: Step }) {
-  const active = TOOL_FOR_STEP[step];
+/** What the left hand holds: an instrument, or the hand (left-drag rotates the head). */
+export type Held = Tool | 'hand';
+export const TOOL_KEYS: Record<Held, string> = { hand: 'H', marker: '1', scalpel: '2', drill: '3', perforator: '4', catheter: '5' };
+
+const HAND_ICON = <svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 013 0V11" /><path d="M11 10.5v-6a1.5 1.5 0 013 0V11" /><path d="M14 10.5V6a1.5 1.5 0 013 0v7.5c0 4-2.5 7-6.5 7-2.5 0-4-1.2-5.5-3.5L3 13.6a1.5 1.5 0 012.4-1.8L8 15" /></svg>;
+
+/** Instrument tray. `hint` highlights the instrument the current step needs (Learn mode). */
+export function Toolbar({ step, held, hint, onSelect }: { step: Step; held: Held; hint: boolean; onSelect: (t: Held) => void }) {
+  const needed = TOOL_FOR_STEP[step];
+  const items: Held[] = ['hand', ...(Object.keys(TOOL_INFO) as Tool[])];
   return (
-    <div className="toolbar">
-      {(Object.keys(TOOL_INFO) as Tool[]).map((t) => (
-        <div key={t} className={`tool ${t === active ? 'active' : ''}`} title={TOOL_INFO[t].hint}>
-          {TOOL_ICONS[t]}
-          <span>{TOOL_INFO[t].name}</span>
-        </div>
+    <div className="toolbar" role="toolbar" aria-label="Instruments">
+      {items.map((t) => (
+        <button
+          key={t}
+          type="button"
+          className={`tool ${t === held ? 'active' : ''} ${hint && t === needed && t !== held ? 'needed' : ''}`}
+          title={`${t === 'hand' ? 'Hand: left-drag rotates the head' : `${TOOL_INFO[t].name}: ${TOOL_INFO[t].hint}`} (key ${TOOL_KEYS[t]})`}
+          aria-pressed={t === held}
+          onClick={() => onSelect(t)}
+        >
+          {t === 'hand' ? HAND_ICON : TOOL_ICONS[t]}
+          <span>{t === 'hand' ? 'Hand' : TOOL_INFO[t].name}</span>
+          <kbd>{TOOL_KEYS[t]}</kbd>
+        </button>
       ))}
     </div>
   );

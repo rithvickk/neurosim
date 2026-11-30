@@ -10,7 +10,7 @@ import {
 import { aimToDirection, catheterTip, directionToAim } from './sim/trajectory';
 import { type Vitals, initialVitals, stepVitals } from './sim/vitals';
 import {
-  AttemptHistory, LayersPanel, ProcedurePanel, ScorePanel, StepPanel, TOOL_INFO, Toolbar, ViewButtons, type ViewMode,
+  AttemptHistory, type Held, LayersPanel, ProcedurePanel, ScorePanel, StepPanel, TOOL_INFO, TOOL_KEYS, Toolbar, ViewButtons, type ViewMode,
 } from './ui/Panels';
 import { VitalsMonitor } from './ui/VitalsMonitor';
 
@@ -47,6 +47,7 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
   const [hover, setHover] = useState<Vec3 | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [vitals, setVitals] = useState<Vitals>(initialVitals);
+  const [held, setHeld] = useState<Held>('hand');
 
   const scoringCtx = useMemo(() => ({
     kocher: a.landmarks.kocher, target: a.landmarks.target, side: a.side, midlineX: a.midlineX, classify: a.classifier,
@@ -82,10 +83,38 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
     return () => clearInterval(id);
   }, [s.drilling]);
 
-  const flash = (text: string) => { setNotice(text); setTimeout(() => setNotice(null), 2200); };
+  // Each step starts with the instruments back on the tray: the student picks up the right one.
+  useEffect(() => { setHeld('hand'); }, [s.step]);
+
+  // Keyboard: 1–5 pick up an instrument, H or Esc puts it down.
+  useEffect(() => {
+    const keys = Object.fromEntries(Object.entries(TOOL_KEYS).map(([t, k]) => [k.toLowerCase(), t as Held]));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.key === 'Escape' ? 'hand' : keys[e.key.toLowerCase()];
+      if (t) setHeld(t);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const noticeTimer = useRef<number>();
+  const flash = (text: string) => {
+    setNotice(text);
+    clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 2200);
+  };
   const nearMark = (p: Vec3) => !!s.entry && distance(p, s.entry) <= TOOL_TOLERANCE_MM;
 
+  const tool = TOOL_FOR_STEP[s.step];
+  const ready = !!tool && held === tool; // holding the right instrument
+  const interaction: Interaction = held === 'hand' || !tool ? 'rotate' : ready ? INTERACTION[s.step] : 'pick';
+  const wrongTool = () => flash(mode === 'learn' && tool
+    ? `That is the ${held === 'hand' ? 'hand' : TOOL_INFO[held].name.toLowerCase()}. This step needs the ${TOOL_INFO[tool].name.toLowerCase()} (key ${TOOL_KEYS[tool]}).`
+    : 'Wrong instrument for this step.');
+
   const onPick = (p: Vec3, n: Vec3) => {
+    if (!ready) { wrongTool(); return; }
     switch (s.step) {
       case 'mark': dispatch({ type: 'setEntry', entry: p, normal: n }); break;
       case 'incise': nearMark(p) ? dispatch({ type: 'incise' }) : flash('Place the scalpel on the mark.'); break;
@@ -93,7 +122,7 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
     }
   };
   const onHoldStart = (p: Vec3) => {
-    if (s.step !== 'drill') return;
+    if (s.step !== 'drill' || !ready) return;
     if (nearMark(p)) dispatch({ type: 'drillStart' });
     else flash('Place the drill on the mark.');
   };
@@ -110,9 +139,11 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
   };
   const changeMode = (m: ViewMode) => { setMode(m); setLayers(PRESETS[m]); };
 
-  const tool = TOOL_FOR_STEP[s.step];
   const targetText = (() => {
     const cm = (s.depthMm / 10).toFixed(1);
+    if (tool && !ready) {
+      return mode === 'learn' ? `Pick up the ${TOOL_INFO[tool].name} · click it below or press ${TOOL_KEYS[tool]}` : 'Select the instrument for this step';
+    }
     switch (s.step) {
       case 'mark': return s.entry ? 'Marked · confirm, or click again to move the mark' : "Target: Kocher's point · click the scalp";
       case 'incise': return 'Target: skin over the mark · click to incise';
@@ -150,7 +181,7 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
           <HeadScene
             anatomy={a}
             layers={layers}
-            interaction={INTERACTION[s.step]}
+            interaction={interaction}
             entry={s.entry}
             entryNormal={s.entryNormal}
             wound={{ marked: s.step !== 'mark', incised: s.incised, drillMm: s.drillMm, plunged: s.plunged, duraOpen: s.duraOpen }}
@@ -169,13 +200,13 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
           <ViewButtons onView={(name) => setView((v) => ({ name, nonce: v.nonce + 1 }))} />
           {notice && <div className="notice">{notice}</div>}
           <div className={`target-bar ${csf ? 'csf' : ''} ${s.plunged && s.step === 'drill' ? 'alarm' : ''}`}>
-            {tool && <span className="tool-name">{TOOL_INFO[tool].name}</span>}
+            {held !== 'hand' && <span className="tool-name">{TOOL_INFO[held].name}</span>}
             <span>{targetText}</span>
             {s.step === 'drill' && (
               <span className="drill-gauge"><i style={{ width: `${Math.min(100, (s.drillMm / SKULL_MM) * 100)}%` }} /></span>
             )}
           </div>
-          <Toolbar step={s.step} />
+          <Toolbar step={s.step} held={held} hint={mode === 'learn'} onSelect={setHeld} />
         </div>
 
         <aside>
@@ -190,7 +221,8 @@ function Trainer({ a, warning }: { a: AnatomyModel; warning?: string }) {
               <>
                 <label>
                   Catheter depth: <strong>{(s.depthMm / 10).toFixed(1)} cm</strong>{csf && <em className="csf-flag"> CSF ✓</em>}
-                  <input type="range" min={0} max={90} step={1} value={s.depthMm} onChange={(e) => dispatch({ type: 'setDepth', depthMm: Number(e.target.value) })} />
+                  {held !== 'catheter' && <em className="muted-flag"> pick up the catheter to advance</em>}
+                  <input type="range" min={0} max={90} step={1} value={s.depthMm} disabled={held !== 'catheter'} onChange={(e) => dispatch({ type: 'setDepth', depthMm: Number(e.target.value) })} />
                 </label>
                 <button onClick={placeCatheter} disabled={!canScore || s.depthMm < 20}>
                   {canScore ? 'Remove stylet and secure' : 'Set landmarks to enable scoring'}
