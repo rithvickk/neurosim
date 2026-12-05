@@ -36,6 +36,7 @@ A patient monitor runs the whole time. The patient starts with high intracranial
 - **Live physiology:** ECG, arterial and ICP waveforms. The patient shows a Cushing response, and blood loss builds up as you work.
 - **Learn and Exam modes:** a see-through head while you learn, and only the scalp (as at the bedside) when you are tested.
 - **Rule-based scoring** in real millimetres: entry error, tip error, angle, depth, structures crossed and Kakarla grade. Up to three passes, with a penalty for each extra one.
+- **Progress tracking:** a session table shows every pass and whether your tip error is improving. **Download results (CSV)** saves the full metrics (errors, grade, path, feedback) for your records or your instructor.
 - **Bring your own model:** import any anatomical glTF head. See [docs/MODELS.md](docs/MODELS.md).
 
 ## The procedure
@@ -96,6 +97,7 @@ src/
     session.ts          procedure state machine: steps, drilling, complications, passes
     scoring.ts          tip, angle and entry error, Kakarla grade, feedback
     vitals.ts           physiology (ICP, Cushing response) and waveform shapes
+    report.ts           exports the session's attempts as CSV
   render/      three.js scene, tissue materials, catheter, wound
   ui/          checklist, instrument tray, vitals monitor, score card
 scripts/       builds the default head from BodyParts3D

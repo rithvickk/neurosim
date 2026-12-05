@@ -112,6 +112,7 @@ button.secondary:hover { background: #34405a; }
 .history th, .history td { text-align: right; padding: 3px 4px; border-bottom: 1px solid var(--border); }
 .history th { color: var(--muted); font-weight: 500; }
 .trend { margin-top: 8px !important; }
+button.export { width: 100%; margin-top: 10px; }
 
 .segmented { display: flex; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .segmented button { flex: 1; background: transparent; color: var(--muted); border-radius: 0; padding: 7px; font-size: 13px; }

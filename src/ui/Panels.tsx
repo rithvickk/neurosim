@@ -1,3 +1,4 @@
+import { attemptsToCsv } from '../sim/report';
 import type { AttemptResult } from '../sim/scoring';
 import { type Complication, STEPS, type Step, TOOL_FOR_STEP, type Tool } from '../sim/session';
 import { LAYER_IDS, type LayerId } from '../anatomy/types';
@@ -146,6 +147,22 @@ export function ScorePanel({ r, finalScore, complications }: { r: AttemptResult;
   );
 }
 
+/** Saves the session's attempts as a CSV file the student can keep or send to an instructor. */
+function downloadCsv(attempts: AttemptResult[]) {
+  const url = URL.createObjectURL(new Blob([attemptsToCsv(attempts)], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `neurosim-session-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function trendText(firstMm: number, lastMm: number): string {
+  const change = Math.abs(firstMm - lastMm).toFixed(1);
+  if (change === '0.0') return 'Tip error unchanged since pass 1.';
+  return `Tip error ${lastMm < firstMm ? 'down' : 'up'} ${change} mm since pass 1.`;
+}
+
 export function AttemptHistory({ attempts }: { attempts: AttemptResult[] }) {
   if (attempts.length === 0) return null;
   const first = attempts[0].tipToTargetMm, last = attempts[attempts.length - 1].tipToTargetMm;
@@ -163,11 +180,10 @@ export function AttemptHistory({ attempts }: { attempts: AttemptResult[] }) {
           ))}
         </tbody>
       </table>
-      {attempts.length > 1 && (
-        <p className="trend">
-          Tip error {last < first ? 'down' : 'up'} {Math.abs(first - last).toFixed(1)} mm since pass 1.
-        </p>
-      )}
+      {attempts.length > 1 && <p className="trend">{trendText(first, last)}</p>}
+      <button type="button" className="secondary export" onClick={() => downloadCsv(attempts)}>
+        Download results (CSV)
+      </button>
     </section>
   );
 }
